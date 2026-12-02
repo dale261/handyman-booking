@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DEMO_USERS, LocalRepository } from "@/lib/db/local";
 import { actorFromUser } from "@/lib/db/types";
 import { DEFAULT_PARAMS } from "@/lib/domain/types";
-import { amountPayable, completeWork, createQuote, holdSlot, payJob, recordSignOff, startWork } from "@/lib/services/booking";
+import { amountPayable, canSignOff, completeWork, createQuote, holdSlot, payJob, recordSignOff, startWork } from "@/lib/services/booking";
+import { createOwnerJob } from "@/lib/services/owner-jobs";
 
 const dirs: string[] = [];
 
@@ -118,5 +119,37 @@ describe("on-site sign-off", () => {
     expect(byCustomer.ok).toBe(false);
     const still = await store.getJob(job.id);
     expect((still?.signOffs ?? []).length).toBe(0);
+  });
+
+  it("can be taken on a job the owner added, with nothing on the schedule", async () => {
+    const store = repo();
+    const owner = await actor(store, DEMO_USERS.owner);
+    const customer = await store.getUser(DEMO_USERS.customer);
+    if (!customer) throw new Error("missing demo user");
+    const created = await createOwnerJob(store, owner, {
+      customer, service: "other", scope: "Repair the drop-down window frame", description: "", jobSiteAddress: "", hoursOnSite: 2, days: 1, crewSize: 1, total: 450, travel: 50,
+    });
+    if (!created.ok) throw new Error(created.error);
+    // Nothing held, nothing booked, never marked started.
+    expect(created.data.scheduledDate).toBeFalsy();
+    const before = amountPayable(created.data);
+    const signed = await recordSignOff(store, owner, created.data.id, manager);
+    if (!signed.ok) throw new Error(signed.error);
+    expect(signed.data.signOffs?.[0]?.name).toBe("Jordan Reyes");
+    expect(signed.data.status).toBe(created.data.status);
+    expect(amountPayable(signed.data)).toBe(before);
+  });
+
+  it("follows who added the job: the owner's at any step, a website job once work is underway", () => {
+    const early = ["quoted", "released", "held", "booked", "price_change"] as const;
+    const working = ["in_progress", "awaiting_approval", "balance_due", "completed", "reviewed"] as const;
+    const off = ["declined", "referred", "cancelled"] as const;
+    for (const status of [...early, ...working]) expect(canSignOff({ status, ownerPriced: true })).toBe(true);
+    for (const status of early) expect(canSignOff({ status })).toBe(false);
+    for (const status of working) expect(canSignOff({ status })).toBe(true);
+    for (const status of off) {
+      expect(canSignOff({ status, ownerPriced: true })).toBe(false);
+      expect(canSignOff({ status })).toBe(false);
+    }
   });
 });

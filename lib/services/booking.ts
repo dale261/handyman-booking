@@ -1183,8 +1183,29 @@ export async function completeWork(
   });
 }
 
-/** Where a sign-off can be taken: once the work is underway, and any time after it's finished. */
+/** Steps where the work is underway or finished. */
 export const SIGN_OFF_STATUSES: JobStatus[] = ["in_progress", "awaiting_approval", "balance_due", "completed", "reviewed"];
+
+/** Steps where there is no work to sign off: turned down, sent elsewhere, cancelled. */
+const NO_SIGN_OFF: JobStatus[] = ["declined", "referred", "cancelled"];
+
+/**
+ * Why a sign-off can't be taken on a job, or null when it can.
+ *
+ * A job the owner added takes one from the moment it is in the app, whatever step it is at:
+ * nothing on the schedule, held, booked or written up afterwards. The owner often enters a job
+ * and does the work without using the schedule at all. A job a customer started on the website
+ * takes one once the work is underway, and any time after it's finished.
+ */
+export function signOffRefusal(job: Pick<JobRecord, "status" | "ownerPriced">): string | null {
+  if (NO_SIGN_OFF.includes(job.status)) return "This job isn't going ahead (it was cancelled, turned down or sent elsewhere), so there is nothing to sign off.";
+  if (job.ownerPriced || SIGN_OFF_STATUSES.includes(job.status)) return null;
+  return "A sign-off comes once the work is underway or finished.";
+}
+
+export function canSignOff(job: Pick<JobRecord, "status" | "ownerPriced">): boolean {
+  return signOffRefusal(job) === null;
+}
 
 /**
  * On-site sign-off. A crew member hands their phone to whoever is at the job, often a store
@@ -1203,7 +1224,8 @@ export async function recordSignOff(
     if (!job) return fail("Job not found.");
     const denied = await requireWorkerOrOwner(repo, actor, job);
     if (denied) return fail(denied);
-    if (!SIGN_OFF_STATUSES.includes(job.status)) return fail("A sign-off comes once the work is underway or finished.");
+    const refusal = signOffRefusal(job);
+    if (refusal) return fail(refusal);
     if ((job.signOffs ?? []).length >= 10) return fail("This job already has plenty of sign-offs.");
     const name = input.name.replace(/\s+/g, " ").trim();
     if (name.length < 2) return fail("Enter the name of the person signing off.");

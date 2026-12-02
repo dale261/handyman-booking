@@ -53,7 +53,7 @@ import { formatDate, formatDateRange, formatMinutes, todayDetroit, usd } from "@
 import { daysOf, jobDates } from "@/lib/domain/scheduling";
 import { STATUS_LABEL, statusTone } from "@/lib/labels";
 import { paypalConfigured } from "@/lib/paypal";
-import { amountPaid, amountPayable, listOpenSlots, prepaid, visibleTo, type SlotOption, SIGN_OFF_STATUSES } from "@/lib/services/booking";
+import { amountPaid, amountPayable, canSignOff, listOpenSlots, prepaid, visibleTo, type SlotOption } from "@/lib/services/booking";
 
 export default async function JobPage({
   params,
@@ -592,7 +592,7 @@ export default async function JobPage({
               <SubmitButton>Mark the job done</SubmitButton>
             </form>
           )}
-          {(actor.role === "worker" || actor.role === "owner") && SIGN_OFF_STATUSES.includes(job.status) && (
+          {(actor.role === "worker" || actor.role === "owner") && canSignOff(job) && (
             <Card>
               <CardHeader>
                 <CardTitle>On-site sign-off</CardTitle>
