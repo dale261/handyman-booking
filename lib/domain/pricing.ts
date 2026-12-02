@@ -54,6 +54,14 @@ function line(label: string, detail: string, amount: number, kind: QuoteLine["ki
   return { label, detail, amount: roundCents(amount), kind };
 }
 
+/** The longest block of machine repair time one booking can hold: a full day. */
+export const MACHINE_MAX_HOURS = 8;
+
+/** Machine repair is booked in whole hours, 1 to 8. The form and the price both read the hours through this. */
+export function machineHours(hours: unknown): number {
+  return clamp(Math.round(num(hours, 1)), 1, MACHINE_MAX_HOURS);
+}
+
 /**
  * Itemized quote from the owner's rate table.
  * Area premium applies to labor and service lines only (including helpers),
@@ -178,6 +186,15 @@ export function quoteCalc(
       "Helpers do general labor, not licensed trade work",
       "There is a 1-hour minimum",
     );
+  } else if (id === "machine") {
+    // Owner's rule (Dec 1, 2026): machine repair is hourly, with regular travel. The rate is under Rates.
+    const h = machineHours(p.hours);
+    scope = `Industrial machine repair, ${countNoun(h, "hour", "hours")}`;
+    lines.push(line("Labor", `${countNoun(h, "hour", "hours")} at $${r.machineRate} an hour`, h * r.machineRate, "service"));
+    assumptions.push(
+      "Billed by the hour, with a 1-hour minimum",
+      "This price covers labor, not parts. If the repair needs parts or more time, we'll talk with you first.",
+    );
   } else {
     const h = Math.max(0, num(p.hours, 3));
     const m = Math.max(0, num(p.materials, 0));
@@ -272,6 +289,7 @@ export function crewNeeded(id: ServiceId, p: QuoteParams, r: Settings): number {
 
 export function onsiteMinutes(id: ServiceId, p: QuoteParams, r: Settings): number {
   if (id === "helper") return Math.round(clamp(num(p.hours, 1), 1, r.helperMaxHours) * 60);
+  if (id === "machine") return machineHours(p.hours) * 60;
   if (id === "paint") {
     const rooms = Math.max(1, num(p.rooms, 1));
     const extra = Math.max(0, rooms - 1) * 90 + (p.ceilings ? 45 : 0);

@@ -183,7 +183,24 @@ Refunds are not sent automatically. The app tells you the amount. You refund it 
 
 ## How unlisted jobs are priced
 
-Painting, TV mounting, blinds, furniture assembly, yard cleanup, cleaning, and hire-a-helper still use the rate sheet. Those numbers are unchanged.
+Painting, TV mounting, blinds, furniture assembly, yard cleanup, cleaning, drain clearing, industrial machine repair, and hire-a-helper still use the rate sheet. Those numbers are unchanged.
+
+### Industrial machine repair
+
+- Hourly: $95 an hour, the owner's number (Dec 1, 2026). It is **Industrial machine repair ($/hr)** under **Rates**, on the Machine repair tab. Settings saved before this job existed read as $95.
+- The customer books whole hours, 1 to 8 (`machineHours` in `lib/domain/pricing.ts`). One person is scheduled for that time.
+- Travel is the regular charge everywhere, Cadillac included. Only drain clearing has the no-travel rule.
+- The other general rules apply as they do to every job: the minimum job charge (one hour comes to the minimum before travel), the area charge, the rush charge, and material pickup.
+- The price is labor. The quote says it covers labor, not parts, and that we talk with the customer first if the repair needs parts or more time.
+- Adding time or parts: before work starts, the usual price change on the job page works. Once work has started the app cannot add to a booked job, so the extra goes out as its own finished-work invoice from **Add a job** (service: Industrial machine repair).
+- License screen: electrical, gas, and plumbing words still send a machine job to the owner. The building words (deck, beam, roof, concrete) are not read for it, because the work is on a machine, not the building.
+- Contract: treated like the other listed jobs. Under $600 prints the standard "under that amount" line; $600 or more prints that the builder rule does not apply to this kind of work.
+
+### Order of the job lists
+
+Household cleaning is last in every list of jobs: the price page buttons, the home card sentence, the Add a job list, and the main site's cards and form. The owner asked for this on Dec 1, 2026. "Something else" (or "Other") still closes the lists that have it.
+
+### The cost library
 
 Anything else is priced from the cost library under **Library**:
 
@@ -268,7 +285,7 @@ To keep it from pausing, `vercel.json` schedules a daily call to `/api/health`, 
 
 - Shop address, if it is ever not 1339 N Mitchell St. Latitude and longitude should match. The starting point is the shop’s map location.
 - Every rate marked **example**. Those are public-range starting numbers, not a promise of what you charge.
-- Helper rate, travel, cancel fee, deposit threshold, hold hours, and the area-premium counties, if your rules change. They are editable and the booking math uses whatever you save.
+- Helper rate, machine repair rate, travel, cancel fee, deposit threshold, hold hours, and the area-premium counties, if your rules change. They are editable and the booking math uses whatever you save.
 - Crew names and workers. Add a password so each person can sign in.
 - The email address that receives owner notices.
 - The cost library switches under **Library**, when you are licensed for a trade and want it to book directly. Handyman extras start on. Trades and builder work start off.
@@ -313,7 +330,7 @@ Fill in **Rates → On contracts and invoices** first: business name, phone, ema
 
 1. The customer sees a price on the public page first, then creates an account with a phone number and billing address. Signed-in customers use the full form, with photos and a different job-site address if needed.
 2. They pick a service, answer that service’s questions, and describe the job.
-3. Painting, cleaning, mounting, assembly, and hire-a-helper quote from the rate sheet immediately. Other handyman work can quote from the cost library when the description is clear and the library says we do it. The customer sees one firm price. Vague jobs, licensed trades, and builder work at $600 or more wait for you, and the customer sees no range while they wait. You confirm no license is needed, or you refer it out with a note you write yourself. When you release the quote, they approve that one price.
+3. Painting, cleaning, mounting, assembly, drain clearing, machine repair, and hire-a-helper quote from the rate sheet immediately. Other handyman work can quote from the cost library when the description is clear and the library says we do it. The customer sees one firm price. Vague jobs, licensed trades, and builder work at $600 or more wait for you, and the customer sees no range while they wait. You confirm no license is needed, or you refer it out with a note you write yourself. When you release the quote, they approve that one price.
 4. A ZIP that is not on the auto-book list also waits for you. The customer can request a time, but the 24-hour payment clock and the invoice start only after you approve the address.
 5. Under $1,500 is paid in full. $1,500 or more is half down, and the leftover cent stays on the balance. The balance is due after the customer approves the finished work. The booking payment can come before or after the time is picked: paying first locks the price (travel included) and the job shows as "Paid, needs a time"; picking a time then books it outright, with no hold. Picking a time first holds it for 24 hours while the payment comes in.
 6. Before work starts, cancel or reschedule keeps $50 (or whatever cancel fee you saved) and refunds the rest. If they paid that fee or less, the refund is $0.

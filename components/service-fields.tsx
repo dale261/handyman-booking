@@ -1,5 +1,6 @@
 "use client";
 
+import { MACHINE_MAX_HOURS, machineHours } from "@/lib/domain/pricing";
 import type { QuoteParams, ServiceId } from "@/lib/domain/types";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -121,6 +122,15 @@ export function ServiceFields({
             <Toggle label="A toilet has to be removed and reset" checked={params.drainPull} onChange={(drainPull) => patch({ drainPull })} />
           )}
         </>
+      )}
+      {service === "machine" && (
+        <Field label="Hours to book (1 hour minimum)" hint="Billed by the hour. If the repair needs more time, we'll talk with you first.">
+          <Select
+            value={String(machineHours(params.hours))}
+            onChange={(value) => patch({ hours: Number(value) })}
+            options={Array.from({ length: MACHINE_MAX_HOURS }, (_, i) => [String(i + 1), String(i + 1)])}
+          />
+        </Field>
       )}
       {service === "other" && (
         <p className="text-sm text-muted sm:col-span-2">

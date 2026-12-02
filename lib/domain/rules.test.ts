@@ -3,9 +3,9 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { areaCheck } from "./area";
 import { refundBeforeWork, validateOwnerRefund } from "./cancellation";
-import { DEFAULT_SETTINGS } from "./settings";
+import { DEFAULT_SETTINGS, normalizeSettings, SETTING_FIELDS } from "./settings";
 import { roundCents } from "./money";
-import { licenseEstimate, quoteCalc, splitPayment, travelFee } from "./pricing";
+import { crewNeeded, licenseEstimate, MACHINE_MAX_HOURS, machineHours, onsiteMinutes, quoteCalc, splitPayment, travelFee } from "./pricing";
 import { classify } from "./screening";
 import { chooseCrew, crewRoute, previousJob, visitWindow, workerFree } from "./scheduling";
 import { billedMiles, fallbackRoadMiles, haversineMiles, roadMilesBetween } from "./travel";
@@ -153,6 +153,71 @@ describe("quote pricing", () => {
   });
 });
 
+describe("industrial machine repair pricing", () => {
+  it("charges $95 an hour plus the regular travel", () => {
+    expect(settings.machineRate).toBe(95);
+    const near = quoteCalc("machine", params({ hours: 2 }), settings, "Wexford", 8, { city: "Cadillac" });
+    expect(near.scope).toBe("Industrial machine repair, 2 hours");
+    expect(near.lines.find((l) => l.kind === "service")).toMatchObject({ label: "Labor", detail: "2 hours at $95 an hour", amount: 190 });
+    // Travel in Cadillac is charged, unlike drain clearing: the regular $50 minimum.
+    expect(near.lines.find((l) => l.kind === "travel")?.amount).toBe(50);
+    expect(near.lines.some((l) => l.kind === "minimum" || l.kind === "premium")).toBe(false);
+    expect(near.total).toBe(240);
+
+    const far = quoteCalc("machine", params({ hours: 4 }), settings, "Missaukee", 80);
+    expect(far.lines.find((l) => l.kind === "service")?.amount).toBe(380);
+    expect(far.lines.find((l) => l.kind === "travel")?.amount).toBe(80);
+    expect(far.total).toBe(460);
+  });
+
+  it("uses whatever rate the owner saves under Rates", () => {
+    const quote = quoteCalc("machine", params({ hours: 3 }), { ...settings, machineRate: 110 }, "Wexford", 8);
+    expect(quote.lines.find((l) => l.kind === "service")).toMatchObject({ detail: "3 hours at $110 an hour", amount: 330 });
+    expect(quote.total).toBe(380);
+  });
+
+  it("gives settings saved before machine repair existed the $95 rate", () => {
+    const saved: Partial<Settings> = { ...settings };
+    delete saved.machineRate;
+    expect(normalizeSettings(saved).machineRate).toBe(95);
+    expect(normalizeSettings({ ...settings, machineRate: 120 }).machineRate).toBe(120);
+    expect(SETTING_FIELDS.some((field) => field.key === "machineRate")).toBe(true);
+  });
+
+  it("books whole hours, 1 to 8", () => {
+    expect(machineHours(0)).toBe(1);
+    expect(machineHours(1)).toBe(1);
+    expect(machineHours(2.4)).toBe(2);
+    expect(machineHours(2.5)).toBe(3);
+    expect(machineHours(40)).toBe(MACHINE_MAX_HOURS);
+    expect(machineHours("abc")).toBe(1);
+    expect(quoteCalc("machine", params({ hours: 40 }), settings, "Wexford", 8).scope).toBe("Industrial machine repair, 8 hours");
+    expect(onsiteMinutes("machine", params({ hours: 3 }), settings)).toBe(180);
+    expect(crewNeeded("machine", params({ hours: 3, helpers: 3 }), settings)).toBe(1);
+  });
+
+  it("applies the same general rules as other jobs: minimum job, area charge, rush and pickup", () => {
+    const oneHour = quoteCalc("machine", params({ hours: 1 }), settings, "Wexford", 8);
+    expect(oneHour.lines.find((l) => l.kind === "service")?.amount).toBe(95);
+    expect(oneHour.lines.find((l) => l.kind === "minimum")?.amount).toBe(55);
+    expect(oneHour.total).toBe(200);
+
+    const north = quoteCalc("machine", params({ hours: 2 }), settings, "Grand Traverse", 50, { urgent: true, pickup: true });
+    expect(north.lines.find((l) => l.kind === "premium")?.amount).toBe(38);
+    expect(north.lines.find((l) => l.kind === "urgency")?.amount).toBe(50);
+    expect(north.lines.find((l) => l.kind === "pickup")?.amount).toBe(35);
+    expect(north.total).toBe(190 + 38 + 50 + 50 + 35);
+  });
+
+  it("says the price is for labor and that parts are not included", () => {
+    const quote = quoteCalc("machine", params({ hours: 2 }), settings, "Wexford", 8);
+    expect(quote.assumptions).toContain("Billed by the hour, with a 1-hour minimum");
+    expect(quote.assumptions).toContain("This price covers labor, not parts. If the repair needs parts or more time, we'll talk with you first.");
+    // Two notes of its own, then the one every quote ends with.
+    expect(quote.assumptions).toHaveLength(3);
+  });
+});
+
 describe("license screening", () => {
   const est = (service: Parameters<typeof quoteCalc>[0], patch: Partial<QuoteParams>, county = "Wexford") =>
     licenseEstimate(quoteCalc(service, params(patch), settings, county, 10));
@@ -202,6 +267,26 @@ describe("license screening", () => {
 
   it("reviews anything that is not on the pre-approved list", () => {
     expect(classify("other", "Hang a heavy mirror in the hall", params(), 100, settings).level).toBe("review");
+  });
+
+  it("lets a plain machine repair through and still stops licensed-trade words", () => {
+    const hours = params({ hours: 2 });
+    expect(classify("machine", "The conveyor on our packing line keeps jamming", hours, 190, settings).level).toBe("ok");
+    expect(classify("machine", "Hydraulic press ram is stuck, seal may be gone", hours, 190, settings).level).toBe("ok");
+    // Electrical, gas and plumbing words go to the owner, the same as on any other job.
+    expect(classify("machine", "The saw keeps tripping the breaker", hours, 190, settings)).toMatchObject({ level: "refer", trade: "Electrical" });
+    expect(classify("machine", "Rewire the motor starter on the lathe", hours, 190, settings).level).not.toBe("ok");
+    expect(classify("machine", "Gas line to the oven burner leaks", hours, 190, settings).level).toBe("refer");
+    expect(classify("machine", "Coolant pipe on the mill is leaking", hours, 190, settings).level).toBe("review");
+  });
+
+  it("does not read building words on a machine repair, at any price", () => {
+    const day = params({ hours: 8 });
+    const flag = classify("machine", "Press brake beam is out of square and the concrete mixer drum won't turn", day, 760, settings);
+    expect(flag.level).toBe("ok");
+    expect(flag.trade).not.toMatch(/^Residential/);
+    // The same words on another job still count.
+    expect(classify("other", "Replace a beam under the porch", params(), 760, settings).level).toBe("refer");
   });
 });
 

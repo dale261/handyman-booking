@@ -31,6 +31,9 @@ const LABELS: { field: "name" | "first" | "last" | "phone" | "email" | "address"
 ];
 
 const SERVICE_WORDS: [ServiceId, RegExp][] = [
+  // First, so the website form's "Industrial machine repair" job type wins over a stray word like "drain" or "clean" in the message.
+  // Narrow on purpose: a washing machine or a sewing machine is not this job.
+  ["machine", /industrial|machinery|\bcnc\b|conveyor/i],
   ["tv", /\btv\b|television/i],
   ["blinds", /blind|curtain|drape|shade/i],
   ["furniture", /furniture|assembl|ikea/i],

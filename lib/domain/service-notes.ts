@@ -13,6 +13,8 @@ const SERVICE_MARKERS: Record<ServiceId, RegExp | null> = {
   yard: /\b(yard|lawn|leaf removal|mulch)\b/i,
   clean: /\b(deep clean|housekeep|vacuum|mop)\b/i,
   drain: /\b(drains?|clog\w*|snak\w*|cleanout|sewer)\b/i,
+  // Narrow on purpose: "washing machine" on a cleaning job must not count as machine repair.
+  machine: /\b(machine repair|industrial (machine|machinery|equipment))\b/i,
   helper: /\b(hire a helper|helpers?)\b/i,
   other: null,
 };

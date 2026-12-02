@@ -82,8 +82,12 @@ export function classify(
   }
 
   const paintOnly = id === "paint" && has(t, /(paint|stain)/) && !has(t, /(joist|board|repair|replace|framing)/);
+  // Machine repair is work on equipment, not on the building, so the building words below are not read for it
+  // (a press has a "beam", a mixer pours "concrete"). Electrical, gas and plumbing words above still send it to the owner.
+  const machineJob = id === "machine";
   if (
     !paintOnly &&
+    !machineJob &&
     has(
       t,
       /(deck|joist|framing|load.?bearing|remove a wall|wall removal|addition|roof|shingle|siding|gutter|concrete|masonry|tile|insulation|waterproof|replace windows|install windows|structural|beam|porch|stairs)/,

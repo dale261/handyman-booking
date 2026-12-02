@@ -104,7 +104,7 @@ export function invoiceSummary(
 
 /**
  * Whether Michigan's $600 builder-license rule reaches this job. The listed services
- * (painting, cleaning, mounting, assembly, yard work, drain clearing, a helper) are not
+ * (painting, cleaning, mounting, assembly, yard work, drain clearing, machine repair, a helper) are not
  * builder work at any price. Unlisted work is builder work when the cost library says so.
  * When the app can't tell, it stays cautious and says yes, unless the owner marked the
  * job as not builder work (a store or commercial job, say).

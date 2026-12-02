@@ -24,6 +24,7 @@ const PLACEHOLDERS: Record<ServiceId, string> = {
   yard: "For example: spring cleanup of the front and back yard",
   clean: "For example: routine clean of the kitchen and two bathrooms",
   drain: "For example: kitchen sink is backed up and drains slowly",
+  machine: "For example: the conveyor on our packing line keeps jamming. Add the make and model if you can.",
   helper: "For example: two helpers to move boxes into the garage",
   other: "For example: install 40 feet of baseboard in the hallway",
 };

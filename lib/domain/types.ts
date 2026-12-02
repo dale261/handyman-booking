@@ -6,6 +6,7 @@ export type ServiceId =
   | "yard"
   | "clean"
   | "drain"
+  | "machine"
   | "helper"
   | "other";
 
@@ -15,22 +16,28 @@ export const SERVICE_LABELS: Record<ServiceId, string> = {
   blinds: "Blinds and curtains",
   furniture: "Furniture assembly",
   yard: "Yard cleanup",
-  clean: "Household cleaning",
   drain: "Drain clearing",
+  machine: "Industrial machine repair",
   helper: "Hire a helper",
+  clean: "Household cleaning",
   other: "Something else",
 };
 
-/** Listed services Dale pre-approved. Anything else goes to owner review. */
+/**
+ * Listed services Dale pre-approved. Anything else goes to owner review.
+ * This is also the order of the job buttons on the price pages.
+ * Owner's call (Dec 1, 2026): Household cleaning sits at the bottom of the list.
+ */
 export const PREAPPROVED: ServiceId[] = [
   "paint",
   "tv",
   "blinds",
   "furniture",
   "yard",
-  "clean",
   "drain",
+  "machine",
   "helper",
+  "clean",
 ];
 
 export type QuoteParams = {
@@ -164,6 +171,8 @@ export type Settings = {
   helperRate: number;
   helperMax: number;
   helperMaxHours: number;
+  /** Industrial machine repair: $ per hour of labor. Travel is charged the regular way. */
+  machineRate: number;
   /** $ per square foot of wall (wall lengths × ceiling height). */
   paintWallSqft: number;
   paintCeiling: number;

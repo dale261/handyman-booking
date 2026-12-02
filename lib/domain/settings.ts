@@ -5,6 +5,7 @@ import type { Settings } from "./types";
  * Starting rates. Dollar amounts marked as examples in the owner screen are
  * premium-side public ranges Dale replaces. Helper, travel, cancel fee,
  * deposit threshold, and the area premium are his rules, still editable.
+ * So is machine repair: $95 an hour, his number (Dec 1, 2026).
  */
 export const DEFAULT_SETTINGS: Settings = {
   shopAddress: "1339 N Mitchell St, Cadillac, MI 49601",
@@ -35,6 +36,7 @@ export const DEFAULT_SETTINGS: Settings = {
   helperRate: 100,
   helperMax: 3,
   helperMaxHours: 8,
+  machineRate: 95,
   paintWallSqft: 2,
   paintCeiling: 1.75,
   paintDoor: 75,
@@ -105,6 +107,7 @@ export const SETTING_FIELDS: SettingField[] = [
   { key: "helperRate", label: "Hire a helper ($/hr per person)", kind: "money", step: "0.01", group: "Hire a helper" },
   { key: "helperMax", label: "Most helpers on one job", kind: "number", step: "1", group: "Hire a helper" },
   { key: "helperMaxHours", label: "Most hours a helper block can be", kind: "number", step: "1", group: "Hire a helper" },
+  { key: "machineRate", label: "Industrial machine repair ($/hr)", kind: "money", step: "0.01", group: "Machine repair" },
   { key: "paintWallSqft", label: "Painting walls ($ per sq ft of wall: lengths × ceiling height)", kind: "money", step: "0.01", group: "Painting", example: true },
   { key: "paintCeiling", label: "Painting ceilings ($ per sq ft)", kind: "money", step: "0.01", group: "Painting", example: true },
   { key: "paintDoor", label: "Trim and doors ($ each)", kind: "money", step: "0.01", group: "Painting", example: true },
@@ -188,6 +191,8 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
     helperRate: num(src.helperRate, d.helperRate),
     helperMax: Math.max(1, Math.round(num(src.helperMax, d.helperMax))),
     helperMaxHours: Math.max(1, Math.round(num(src.helperMaxHours, d.helperMaxHours))),
+    // Settings saved before machine repair was added have no rate yet, so they get the starting one.
+    machineRate: num(src.machineRate, d.machineRate),
     paintWallSqft: num(src.paintWallSqft, d.paintWallSqft),
     paintCeiling: num(src.paintCeiling, d.paintCeiling),
     paintDoor: num(src.paintDoor, d.paintDoor),
