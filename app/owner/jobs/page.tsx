@@ -6,7 +6,7 @@ import { formatDate, formatDateRange, usd } from "@/lib/format";
 import { invoiceOnly } from "@/lib/domain/agreement";
 import { jobDates } from "@/lib/domain/scheduling";
 import { STATUS_LABEL, statusTone } from "@/lib/labels";
-import { amountPaid, prepaid } from "@/lib/services/booking";
+import { amountPaid, partPaid, prepaid } from "@/lib/services/booking";
 
 export default async function OwnerJobsPage() {
   await requireRole("owner");
@@ -15,6 +15,8 @@ export default async function OwnerJobsPage() {
   jobs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   // Paid before a time was picked: still "Quote ready", but the money is in.
   const paidNoTime = new Set(jobs.filter((job) => prepaid(job, amountPaid(payments, job.id))).map((job) => job.id));
+  // Part of the amount to book is in; the rest is still due.
+  const partPaidNoTime = new Set(jobs.filter((job) => partPaid(job, amountPaid(payments, job.id))).map((job) => job.id));
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -56,6 +58,7 @@ export default async function OwnerJobsPage() {
                   <td className="px-3 py-2">
                     <Badge tone={statusTone(job.status)}>{STATUS_LABEL[job.status]}</Badge>
                     {paidNoTime.has(job.id) && <Badge tone="ok" className="ml-1">Paid, needs a time</Badge>}
+                    {partPaidNoTime.has(job.id) && <Badge tone="wait" className="ml-1">Part paid</Badge>}
                     {job.whiteLabel && <Badge tone="wait" className="ml-1">White-label</Badge>}
                   </td>
                   <td className="px-3 py-2">

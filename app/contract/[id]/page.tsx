@@ -43,7 +43,8 @@ export default async function PublicContractPage({
   const dates = [...new Set(slots.map((slot) => slot.date))];
   const selectedDate = query.date && dates.includes(query.date) ? query.date : dates[0];
   const due = amountPayable(job);
-  const paidUpFront = prepaid(job, amountPaid(payments, job.id));
+  const paidSoFar = amountPaid(payments, job.id);
+  const paidUpFront = prepaid(job, paidSoFar);
 
   // Finished work: an invoice to pay, nothing to schedule or sign.
   const invoice = invoiceOnly(job);
@@ -71,7 +72,7 @@ export default async function PublicContractPage({
       <div className="no-print">
         <Flash notice={query.notice} error={query.error} />
       </div>
-      {due > 0 && <LinkPayCard job={job} token={token} due={due} />}
+      {due > 0 && <LinkPayCard job={job} token={token} due={due} paid={paidSoFar} />}
       {canSchedule && <LinkTimePicker job={job} token={token} slots={slots} slotError={slotError} selectedDate={selectedDate} paidUpFront={paidUpFront} />}
       <WhiteLabelCard job={job} viewer={viewer === "owner" ? "owner" : "customer"} token={token} />
       <AgreementDocument job={job} payments={payments} settings={settings} viewer={viewer} token={token} />

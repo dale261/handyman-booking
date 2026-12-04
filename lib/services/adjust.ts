@@ -1,6 +1,7 @@
 import type { Repository } from "@/lib/db/repository";
 import type { Actor, JobRecord, JobStatus } from "@/lib/db/types";
 import { invoiceOnly, longDate, ownerPriceLines } from "@/lib/domain/agreement";
+import { applyRevisedTotal } from "@/lib/domain/cancellation";
 import { grossTotal, withDiscount } from "@/lib/domain/discount";
 import { roundCents } from "@/lib/domain/money";
 import { splitPayment } from "@/lib/domain/pricing";
@@ -25,15 +26,24 @@ const PAID: JobStatus[] = ["booked", "in_progress", "awaiting_approval", "disput
  * Returns an error message when the new total is below what the customer already paid.
  */
 function settleMoney(job: JobRecord, paid: number, threshold: number): string | null {
+  if (job.total < paid) {
+    return `They've already paid ${usd(paid)}. A price below that needs a refund instead; use the refund tools on the job page.`;
+  }
   if (UNPAID.includes(job.status)) {
+    if (paid > 0) {
+      // Money came in before a time was booked (paid first, or a part payment). It counts
+      // toward the new price: first against what's due to book, then against the balance.
+      const revised = applyRevisedTotal({ paid, newTotal: job.total, threshold });
+      job.amountDueNow = revised.amountDueNow;
+      job.balanceDue = revised.balanceDue;
+      job.payRule = revised.payRule;
+      return null;
+    }
     const split = splitPayment(job.total, threshold);
     job.amountDueNow = split.now;
     job.balanceDue = split.later;
     job.payRule = split.rule;
     return null;
-  }
-  if (job.total < paid) {
-    return `They've already paid ${usd(paid)}. A price below that needs a refund instead; use the refund tools on the job page.`;
   }
   job.balanceDue = roundCents(job.total - paid);
   return null;
@@ -84,7 +94,7 @@ export async function setDiscount(
         repo,
         saved.customerEmail,
         `New price for ${saved.scope || "your job"}: ${usd(saved.total)}`,
-        `Hi ${saved.customerName}, we took ${usd(amount)} off (${reason}). The price for ${saved.scope || "your job"} is now ${usd(saved.total)}${saved.invoiceNumber ? `, invoice #${saved.invoiceNumber}` : ""}.${paid > 0 ? ` You've paid ${usd(paid)}; ${usd(saved.balanceDue)} is still due after the work is done and you approve it.` : ""}\n\nYour agreement and invoice: ${contractUrl(saved)}${emailFooter(settings)}`,
+        `Hi ${saved.customerName}, we took ${usd(amount)} off (${reason}). The price for ${saved.scope || "your job"} is now ${usd(saved.total)}${saved.invoiceNumber ? `, invoice #${saved.invoiceNumber}` : ""}.${paid > 0 ? ` You've paid ${usd(paid)}, so ${usd(roundCents(saved.total - paid))} is left to pay.` : ""}\n\nYour agreement and invoice: ${contractUrl(saved)}${emailFooter(settings)}`,
         saved.id,
       );
     }

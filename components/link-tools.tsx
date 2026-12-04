@@ -92,7 +92,18 @@ export function LinkTimePicker({
   );
 }
 
-export function LinkPayCard({ job, token, due }: { job: JobRecord; token: string; due: number }) {
+export function LinkPayCard({
+  job,
+  token,
+  due,
+  paid = 0,
+}: {
+  job: JobRecord;
+  token: string;
+  due: number;
+  /** What they've already paid. After a part payment, what's due is the rest of the amount to book. */
+  paid?: number;
+}) {
   const heldUntil = job.status === "held" && job.holdUntil ? new Date(job.holdUntil).toLocaleString("en-US", { timeZone: TZ, dateStyle: "medium", timeStyle: "short" }) : "";
   const why =
     job.status === "held"
@@ -100,7 +111,9 @@ export function LinkPayCard({ job, token, due }: { job: JobRecord; token: string
       : job.status === "balance_due"
         ? "for the finished work"
         : job.status === "quoted" || job.status === "released"
-          ? "to book; pick a time now or whenever suits you, the price is locked once it's paid"
+          ? paid > 0
+            ? "to book; pick a time now or whenever suits you"
+            : "to book; pick a time now or whenever suits you, the price is locked once it's paid"
           : "for the new price";
   return (
     <Card className="no-print">
@@ -110,10 +123,11 @@ export function LinkPayCard({ job, token, due }: { job: JobRecord; token: string
       <CardContent className="space-y-3 text-sm">
         {heldUntil ? (
           <p>
-            Your time is held until <span className="font-semibold">{heldUntil}</span>. Pay {usd(due)} {why}{job.balanceDue > 0 ? ` (half down; the other ${usd(job.balanceDue)} is due when the work is finished)` : ""}.
+            Your time is held until <span className="font-semibold">{heldUntil}</span>. Pay {usd(due)} {why}{job.balanceDue > 0 ? ` (${paid > 0 ? "the rest of your half down" : "half down"}; the other ${usd(job.balanceDue)} is due when the work is finished)` : ""}.
           </p>
         ) : (
           <p>
+            {paid > 0 && (job.status === "quoted" || job.status === "released") ? `You've paid ${usd(paid)}. ` : ""}
             {usd(due)} is due {why}.
           </p>
         )}

@@ -17,6 +17,7 @@ import {
   holdSlotAction,
   manualPayAction,
   markRefundAction,
+  partPayAction,
   reassignAction,
   removeHoursAction,
   referOutAction,
@@ -48,6 +49,7 @@ import { builderRuleApplies, invoiceOnly } from "@/lib/domain/agreement";
 import { canLogHours, hoursLabel, HOURS_LIMITS, totalHours } from "@/lib/domain/hours";
 import { applyRevisedTotal } from "@/lib/domain/cancellation";
 import { grossTotal } from "@/lib/domain/discount";
+import { amountOwed, paidAhead, partPaid } from "@/lib/services/booking";
 import { LOCKED_PRICE, REVIEW_WAIT } from "@/lib/domain/copy";
 import { formatDate, formatDateRange, formatMinutes, todayDetroit, usd } from "@/lib/format";
 import { daysOf, jobDates } from "@/lib/domain/scheduling";
@@ -108,6 +110,12 @@ export default async function JobPage({
   const canPay = due > 0;
   // Paid before picking a time: the next pick books it outright, with no hold.
   const paidNoTime = prepaid(job, paid);
+  // Part of the amount to book is in and the rest is still due.
+  const partPaidNoTime = partPaid(job, paid);
+  // Any money in before a time is picked: the job can still be cancelled the usual way.
+  const moneyInNoTime = paidAhead(job, paid);
+  // Owner only: everything cash or a check can still be recorded against, due now or later.
+  const owed = actor.role === "owner" ? amountOwed(job) : 0;
   const pendingChange = [...(job.priceChanges ?? [])].reverse().find((change) => change.outcome === "pending");
   const revisionPreview =
     job.status === "price_change"
@@ -138,6 +146,7 @@ export default async function JobPage({
         <span className="flex flex-wrap gap-1">
           <Badge tone={statusTone(job.status)}>{STATUS_LABEL[job.status]}</Badge>
           {paidNoTime && <Badge tone="ok">Paid</Badge>}
+          {partPaidNoTime && <Badge tone="wait">Part paid</Badge>}
           {job.whiteLabel && <Badge tone="wait">White-label</Badge>}
         </span>
       </div>
@@ -389,7 +398,7 @@ export default async function JobPage({
                               {slot.memberNames.join(", ")} · {slot.travelMiles.toFixed(1)} miles from {slot.travelFrom} · travel {usd(slot.travelFee)}
                             </p>
                           </div>
-                          <SubmitButton size="sm" variant="outline">{paidNoTime ? "Book this time" : `Hold ${usd(slot.dueNow)}`}</SubmitButton>
+                          <SubmitButton size="sm" variant="outline">{paidNoTime ? "Book this time" : `Hold ${usd(partPaidNoTime ? due : slot.dueNow)}`}</SubmitButton>
                         </form>
                       ))}
                     </div>
@@ -457,6 +466,33 @@ export default async function JobPage({
                   )}
                 </div>
               )}
+              {owed > 0 && !canPay && (
+                <p className="font-semibold">
+                  Still owed: {usd(owed)} <span className="font-normal text-muted">when the work is finished</span>
+                </p>
+              )}
+              {owed > 0 && (
+                <form action={partPayAction} className="space-y-2 rounded-md border border-line bg-paper p-3">
+                  <input type="hidden" name="jobId" value={job.id} />
+                  <label className="grid gap-1 font-semibold">
+                    {canPay ? "Part payment" : "Payment toward the balance"}
+                    <Input name="amount" inputMode="decimal" required maxLength={12} placeholder="Amount in dollars" className="font-normal" />
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {(["cash", "check"] as const).map((method) => (
+                      <label key={method} className="flex h-10 cursor-pointer items-center gap-2 rounded-md border border-line bg-card px-3 has-[:checked]:border-pine has-[:checked]:bg-pine/10">
+                        <input type="radio" name="method" value={method} required className="accent-pine" />
+                        {method === "cash" ? "Cash" : "Check"}
+                      </label>
+                    ))}
+                  </div>
+                  <SubmitButton variant="outline" pendingLabel="Saving…">Record payment</SubmitButton>
+                  <p className="text-muted">
+                    {canPay ? "Type what you got. The rest stays due." : `Type what you got, up to ${usd(owed)}.`}
+                    {job.customerEmail.trim() ? " The customer is emailed a receipt." : ""}
+                  </p>
+                </form>
+              )}
               {firmPrice && <p className="text-muted">{LOCKED_PRICE}</p>}
               {payments.length === 0 ? (
                 <p className="text-muted">No payments yet.</p>
@@ -477,14 +513,14 @@ export default async function JobPage({
             </form>
           ) : null}
 
-          {(job.status === "booked" || paidNoTime) && (actor.role === "customer" || actor.role === "owner") && (
+          {(job.status === "booked" || moneyInNoTime) && (actor.role === "customer" || actor.role === "owner") && (
             <Card>
               <CardHeader>
                 <CardTitle>Before work starts</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
                 <p>
-                  {paidNoTime ? "Cancel" : "Cancel or reschedule"} before work starts and we keep {usd(settings.cancelFee)}. If you paid that amount or less, the refund is $0. If we find something different on site, you can approve a new price or get refunded everything except travel.
+                  {moneyInNoTime ? "Cancel" : "Cancel or reschedule"} before work starts and we keep {usd(settings.cancelFee)}. If you paid that amount or less, the refund is $0. If we find something different on site, you can approve a new price or get refunded everything except travel.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <form action={cancelAction}>
@@ -492,7 +528,7 @@ export default async function JobPage({
                     <input type="hidden" name="kind" value="cancel" />
                     <SubmitButton variant="danger" size="sm">Cancel</SubmitButton>
                   </form>
-                  {!paidNoTime && (
+                  {!moneyInNoTime && (
                     <form action={cancelAction}>
                       <input type="hidden" name="jobId" value={job.id} />
                       <input type="hidden" name="kind" value="reschedule" />

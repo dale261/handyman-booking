@@ -77,7 +77,8 @@ export function invoiceSummary(
     dueLabel = job.status === "cancelled" ? "This job was cancelled." : "This job was not booked.";
   } else if (job.status === "held" || (job.status === "booked" && job.amountDueNow > 0)) {
     dueNow = roundCents(Math.max(0, job.amountDueNow));
-    dueLabel = job.status === "held" ? `${usd(dueNow)} is due now to confirm the booking.` : `${usd(dueNow)} is due now for the new price.`;
+    // After a part payment, what's due is the rest of the amount to book.
+    dueLabel = job.status === "held" ? `${usd(dueNow)}${paid > 0 ? " more" : ""} is due now to confirm the booking.` : `${usd(dueNow)} is due now for the new price.`;
   } else if (job.status === "balance_due") {
     dueNow = roundCents(Math.max(0, job.balanceDue));
     dueLabel = invoiceOnly({ workDoneOn: job.workDoneOn ?? null, scheduledDate: job.scheduledDate ?? null })
@@ -86,7 +87,7 @@ export function invoiceSummary(
   } else if (job.status === "quoted" || job.status === "released") {
     if (job.amountDueNow > 0) {
       dueNow = roundCents(Math.max(0, job.amountDueNow));
-      dueLabel = `${usd(dueNow)} is due to book. Pay now and pick a time later, or pick a time first.`;
+      dueLabel = `${usd(dueNow)}${paid > 0 ? " more" : ""} is due to book. Pay now and pick a time later, or pick a time first.`;
     } else if (paid > 0) {
       dueLabel = balance > 0 ? `Paid ${usd(paid)}. Pick a time when you're ready; ${usd(balance)} is due when the work is finished.` : "Paid in full. Pick a time when you're ready.";
     } else {

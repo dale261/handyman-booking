@@ -345,6 +345,13 @@ export type JobRecord = {
 export type PaymentRecord = {
   id: string;
   jobId: string;
+  /**
+   * What the money went toward, which is also its label on the job page and the invoice:
+   * "deposit" is the half-down amount to book, "balance" is the balance, and "full" (shown
+   * as "Payment") is a job with no deposit split, or one payment that covers what was due
+   * now plus part of the balance. A part payment uses these same kinds, never a kind of its
+   * own (the database only allows these four); its note says what is still due.
+   */
   kind: "deposit" | "full" | "balance" | "refund";
   amount: number;
   method: "paypal" | "cash" | "check";

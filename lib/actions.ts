@@ -43,10 +43,11 @@ import { hashPassword, verifyPassword } from "@/lib/password";
 import { consumeLocalResetToken, issueLocalResetToken } from "@/lib/password-reset";
 import { resetOrigin, sendResetEmail } from "@/lib/reset-email";
 import { createPayPalOrder, paypalConfigured } from "@/lib/paypal";
-import { appUrl, formatDate, formatDateRange, formatMinutes, todayDetroit } from "@/lib/format";
+import { appUrl, formatDate, formatDateRange, formatMinutes, todayDetroit, usd } from "@/lib/format";
 import { blocksSchedule, jobDates } from "@/lib/domain/scheduling";
 import { publicEstimate, recentLeadForPhone, recordLead, type PublicEstimate } from "@/lib/services/estimate";
 import {
+  amountOwed,
   amountPayable,
   approveWork,
   cancelBeforeWork,
@@ -60,6 +61,7 @@ import {
   payJob,
   proposePriceChange,
   reassignCrew,
+  recordPayment,
   recordSignOff,
   referOut,
   releaseHold,
@@ -352,6 +354,29 @@ export async function manualPayAction(form: FormData) {
   const jobId = field(form, "jobId");
   const method = field(form, "method") === "check" ? "check" : "cash";
   await mutate(jobId, method === "check" ? "Marked paid by check." : "Marked paid by cash.", (repo, actor) => payJob(repo, actor, jobId, method, null));
+}
+
+/**
+ * Owner: record cash or a check for the amount actually received, such as a part payment.
+ * The buttons above it on the job page still mark the whole amount due now as paid.
+ */
+export async function partPayAction(form: FormData) {
+  const jobId = field(form, "jobId");
+  const picked = field(form, "method");
+  if (picked !== "cash" && picked !== "check") jobBack(jobId, "error", "Pick cash or check.");
+  const method = picked === "check" ? "check" : "cash";
+  const actor = await requireActor();
+  const repo = getRepository();
+  const result = await recordPayment(repo, actor, jobId, method, field(form, "amount"));
+  await settle(repo);
+  if (!result.ok) jobBack(jobId, "error", result.error);
+  const { job, amount, usual } = result.data;
+  const receipt = job.customerEmail.trim() ? " The customer was emailed a receipt." : "";
+  if (usual) jobBack(jobId, "notice", `${method === "check" ? "Marked paid by check." : "Marked paid by cash."}${receipt}`);
+  const dueNow = amountPayable(job);
+  const owed = amountOwed(job);
+  const left = dueNow > 0 ? `${usd(dueNow)} is still due now.` : owed > 0 ? `${usd(owed)} is left, due when the work is finished.` : "Nothing more is owed.";
+  jobBack(jobId, "notice", `Recorded ${usd(amount)} by ${method}. ${left}${receipt}`);
 }
 
 export async function startPayPalAction(form: FormData) {

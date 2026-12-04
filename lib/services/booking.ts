@@ -138,6 +138,43 @@ export function amountPaid(payments: PaymentRecord[], jobId: string): number {
   return roundCents(Math.max(0, incoming - outgoing));
 }
 
+/** Steps past "no time yet" where the owner can still record cash or a check. */
+const TAKES_OWNER_PAYMENT: JobStatus[] = ["held", "booked", "in_progress", "awaiting_approval", "balance_due"];
+
+/**
+ * Why cash or a check can't be recorded on a job right now, or null when it can.
+ *
+ * Any job with a firm price that is still open takes one, with or without a time on the
+ * schedule: the owner often does the work and collects along the way without using the
+ * schedule at all.
+ */
+export function ownerPaymentRefusal(job: Pick<JobRecord, "status" | "licenseLevel">): string | null {
+  if (unscheduledFirm(job) || TAKES_OWNER_PAYMENT.includes(job.status)) return null;
+  if (job.status === "price_change") return "A price change is waiting on the customer. Settle that first.";
+  if (job.status === "completed" || job.status === "reviewed") return "This job is already paid in full.";
+  return "A payment can't be recorded on this job at its current step.";
+}
+
+/**
+ * Everything the customer still owes on the job: what is due now, plus any balance that
+ * comes due when the work is finished. Zero when the job can't take a payment.
+ */
+export function amountOwed(job: Pick<JobRecord, "status" | "amountDueNow" | "balanceDue" | "licenseLevel">): number {
+  if (ownerPaymentRefusal(job)) return 0;
+  const later = job.status === "balance_due" ? 0 : Math.max(0, job.balanceDue);
+  return roundCents(amountPayable(job) + later);
+}
+
+/** Money is in with no time picked yet: the whole amount to book (see prepaid) or only part of it. */
+export function paidAhead(job: Pick<JobRecord, "status" | "licenseLevel">, paid: number): boolean {
+  return unscheduledFirm(job) && paid > 0;
+}
+
+/** Part of the amount to book is in, the rest is still due, and no time is picked yet. */
+export function partPaid(job: Pick<JobRecord, "status" | "licenseLevel" | "amountDueNow">, paid: number): boolean {
+  return paidAhead(job, paid) && job.amountDueNow > 0;
+}
+
 export function emailFooter(settings: Settings): string {
   const contact = [settings.businessPhone, settings.businessEmail].filter(Boolean).join(" · ");
   return `\n\n${settings.businessName || "eX Construction"}\n${settings.shopAddress}${contact ? `\n${contact}` : ""}`;
@@ -148,6 +185,21 @@ function paidWith(method: string): string {
   if (method === "check") return "check";
   if (method === "cash") return "cash";
   return method;
+}
+
+/**
+ * How a payment that settles the amount to book is described: the whole of it, or what
+ * was left of it after a part payment.
+ */
+function bookingPaymentWords(kind: "deposit" | "full", rest: boolean): { note: string; title: string } {
+  if (rest) return kind === "deposit" ? { note: "Rest of the deposit", title: "rest of the deposit" } : { note: "Rest of the price", title: "rest of the price" };
+  return kind === "deposit" ? { note: "Deposit, half down", title: "50% deposit" } : { note: "Paid in full", title: "full payment" };
+}
+
+/** The words after an amount a customer is asked to pay to book: "(half down)", or what is left of it after a part payment. */
+function bookingShare(job: Pick<JobRecord, "balanceDue">, paidBefore: number): string {
+  if (paidBefore > 0) return job.balanceDue > 0 ? "the rest of your half down" : "the rest of the price";
+  return job.balanceDue > 0 ? "half down" : "paid in full";
 }
 
 async function ownerInbox(repo: Repository, settings: Settings): Promise<string> {
@@ -848,7 +900,8 @@ export async function holdSlot(
       const slots = await buildSlots(repo, job, settings);
       const slot = when === "earliest" ? slots[0] : slots.find((item) => item.date === when.date && item.startMin === when.startMin);
       if (!slot) return fail(whyNotOpen(slots, when));
-      const paidUpFront = prepaid(job, amountPaid(await repo.listPayments(job.id), job.id));
+      const paidSoFar = amountPaid(await repo.listPayments(job.id), job.id);
+      const paidUpFront = prepaid(job, paidSoFar);
       placeOnSlot(job, settings, slot);
       const tentative = !job.areaAuto;
       if (tentative) {
@@ -886,9 +939,11 @@ export async function holdSlot(
       } else if (fresh.status === "held") {
         const payLink = customerLink(fresh);
         const when = jobDates(fresh).length > 1 ? `${formatDateRange(jobDates(fresh))}, starting ${formatMinutes(fresh.startMin || 0)} each day,` : `${formatDate(fresh.scheduledDate || "")} at ${formatMinutes(fresh.startMin || 0)}`;
+        // After a part payment, what's due is the rest of the amount to book, not the whole of it.
+        const share = bookingShare(fresh, paidSoFar);
         const howToPay = paypalConfigured()
-          ? `Pay ${usd(fresh.amountDueNow)} ${fresh.balanceDue > 0 ? "(half down)" : "(paid in full)"} within ${holdHours} hours to keep this time.\n\nPay here${fresh.ownerPriced ? " (no sign-in needed; your agreement and invoice are on the same page)" : ""}: ${payLink}`
-          : `${usd(fresh.amountDueNow)} ${fresh.balanceDue > 0 ? "(half down)" : "(paid in full)"} is due within ${holdHours} hours to keep this time. We'll contact you to take the payment.\n\n${fresh.ownerPriced ? "Your agreement and invoice: " : "Your quote: "}${payLink}`;
+          ? `Pay ${usd(fresh.amountDueNow)} (${share}) within ${holdHours} hours to keep this time.\n\nPay here${fresh.ownerPriced ? " (no sign-in needed; your agreement and invoice are on the same page)" : ""}: ${payLink}`
+          : `${usd(fresh.amountDueNow)} (${share}) is due within ${holdHours} hours to keep this time. We'll contact you to take the payment.\n\n${fresh.ownerPriced ? "Your agreement and invoice: " : "Your quote: "}${payLink}`;
         await mail(
           repo,
           fresh.customerEmail,
@@ -973,9 +1028,12 @@ export async function payJob(
       return { ok: true, data: job };
     }
     const settings = await repo.getSettings();
+    // A part payment recorded earlier means this one is the rest of the amount to book, not the whole of it.
+    const partBefore = amountPaid(payments, jobId) > 0;
     if (unscheduledFirm(job) && job.amountDueNow > 0) {
       // Paying first: the price locks now and the time comes later, from the open times.
       const kind = job.balanceDue > 0 ? "deposit" : "full";
+      const words = bookingPaymentWords(kind, partBefore);
       await repo.savePayment({
         id: randomUUID(),
         jobId,
@@ -984,7 +1042,7 @@ export async function payJob(
         method,
         status: "paid",
         closed: false,
-        note: `${kind === "deposit" ? "Deposit, half down" : "Paid in full"}, before a time was picked.${extra}`,
+        note: `${words.note}, before a time was picked.${extra}`,
         paypalCaptureId,
         createdAt: new Date().toISOString(),
       });
@@ -1004,7 +1062,7 @@ export async function payJob(
         repo,
         settings,
         "pay",
-        `Payment received: ${usd(dueNow)} ${saved.balanceDue > 0 ? "50% deposit" : "full payment"}, needs a time`,
+        `Payment received: ${usd(dueNow)} ${words.title}, needs a time`,
         `${saved.scope}; ${method}. No time picked yet: pick one on the job page or let the customer choose.${saved.balanceDue > 0 ? ` ${usd(saved.balanceDue)} balance due when the work is finished.` : ""}${extra}`,
         saved.id,
       );
@@ -1015,6 +1073,7 @@ export async function payJob(
         return fail("That hold expired. Pick a new time.");
       }
       const kind = job.balanceDue > 0 ? "deposit" : "full";
+      const words = bookingPaymentWords(kind, partBefore);
       await repo.savePayment({
         id: randomUUID(),
         jobId,
@@ -1023,7 +1082,7 @@ export async function payJob(
         method,
         status: "paid",
         closed: false,
-        note: `${kind === "deposit" ? "Deposit, half down" : "Paid in full"}.${extra}`,
+        note: `${words.note}.${extra}`,
         paypalCaptureId,
         createdAt: new Date().toISOString(),
       });
@@ -1044,7 +1103,7 @@ export async function payJob(
         repo,
         settings,
         "pay",
-        `Payment received: ${usd(dueNow)} ${saved.balanceDue > 0 ? "50% deposit" : "full payment"}`,
+        `Payment received: ${usd(dueNow)} ${words.title}`,
         `${saved.scope}; ${method}. ${saved.balanceDue > 0 ? `${usd(saved.balanceDue)} balance due when the work is finished.` : "Paid in full."}${extra}`,
         saved.id,
       );
@@ -1077,6 +1136,8 @@ export async function payJob(
       return { ok: true, data: saved };
     }
     if (job.status === "balance_due") {
+      // Part of the balance may already be in; this payment is then the rest of it.
+      const balanceStarted = payments.some((payment) => payment.kind === "balance" && payment.status === "paid" && !payment.closed);
       await repo.savePayment({
         id: randomUUID(),
         jobId,
@@ -1085,7 +1146,7 @@ export async function payJob(
         method,
         status: "paid",
         closed: false,
-        note: `Balance.${extra}`,
+        note: `${balanceStarted ? "Rest of the balance" : "Balance"}.${extra}`,
         paypalCaptureId,
         createdAt: new Date().toISOString(),
       });
@@ -1118,6 +1179,173 @@ export async function payJob(
       return { ok: true, data: saved };
     }
     return fail("Nothing is due on this job right now.");
+  });
+}
+
+/** The same amount by the same method inside this window is taken as a double tap, not a second payment. */
+const SAME_PAYMENT_WINDOW_MS = 60_000;
+
+/** Dollars typed by the owner: digits, with or without cents. */
+const TYPED_DOLLARS = /^(\d+(\.\d{0,2})?|\.\d{1,2})$/;
+
+export type RecordedPayment = {
+  job: JobRecord;
+  /** What was recorded, in dollars. */
+  amount: number;
+  /** True when it was exactly what was due now, so it took the usual path (see payJob). */
+  usual: boolean;
+};
+
+/**
+ * Owner only: record cash or a check for the amount the customer actually handed over.
+ *
+ * Exactly what is due now is the usual payment and goes through payJob. Any other amount,
+ * up to everything still owed on the job, is recorded as it is: it comes off what is due
+ * now first, and anything past that comes off the balance. A job with nothing due now can
+ * take a payment toward its balance early. The job only moves on (price locked and waiting
+ * for a time, or a held time booked) once what was due now is covered in full.
+ */
+export async function recordPayment(
+  repo: Repository,
+  actor: Actor,
+  jobId: string,
+  method: "cash" | "check",
+  amountRaw: string,
+): Promise<Ok<RecordedPayment> | Err> {
+  return repo.run(async () => {
+    if (actor.role !== "owner") return fail("Only the owner can mark cash or a check as paid.");
+    await releaseExpired(repo);
+    const job = await repo.getJob(jobId);
+    if (!job) return fail("Job not found.");
+    const refusal = ownerPaymentRefusal(job);
+    if (refusal) return fail(refusal);
+    const dueNow = amountPayable(job);
+    const owed = amountOwed(job);
+    if (owed <= 0) return fail("Nothing is owed on this job.");
+    const typed = amountRaw.replace(/[$,\s]/g, "");
+    if (!typed) return fail("Type the amount you received.");
+    if (!TYPED_DOLLARS.test(typed)) return fail("Type the amount in dollars, such as 250 or 250.50.");
+    const amount = roundCents(Number(typed));
+    if (amount <= 0) return fail("Type an amount above zero.");
+    if (amount > owed) return fail(`That's more than the ${usd(owed)} still owed on this job.`);
+
+    const payments = await repo.listPayments(jobId);
+    const cents = Math.round(amount * 100);
+    const justRecorded = payments.some(
+      (payment) =>
+        payment.kind !== "refund" &&
+        !payment.closed &&
+        payment.method === method &&
+        Math.round(payment.amount * 100) === cents &&
+        Date.now() - new Date(payment.createdAt).getTime() < SAME_PAYMENT_WINDOW_MS,
+    );
+    if (justRecorded) {
+      return fail(`${usd(amount)} by ${paidWith(method)} was recorded on this job a moment ago, so it wasn't added twice. If this is a second payment of the same amount, record it again in a minute.`);
+    }
+
+    if (dueNow > 0 && cents === Math.round(dueNow * 100)) {
+      const paid = await payJob(repo, actor, jobId, method, null);
+      return paid.ok ? { ok: true, data: { job: paid.data, amount, usual: true } } : paid;
+    }
+
+    const settings = await repo.getSettings();
+    const paidBefore = amountPaid(payments, jobId);
+    const atBalance = job.status === "balance_due";
+    const noTimeYet = unscheduledFirm(job);
+    const wasHeld = job.status === "held";
+    const hadBalance = !atBalance && job.balanceDue > 0;
+    // What is due now is covered first; anything past it comes off the balance.
+    const towardNow = roundCents(Math.min(amount, dueNow));
+    const towardBalance = roundCents(amount - towardNow);
+    if (atBalance) {
+      job.balanceDue = roundCents(Math.max(0, job.balanceDue - amount));
+    } else {
+      job.amountDueNow = roundCents(Math.max(0, job.amountDueNow - towardNow));
+      job.balanceDue = roundCents(Math.max(0, job.balanceDue - towardBalance));
+    }
+    // Only a payment larger than what was due now gets here with it fully covered.
+    const coveredNow = !atBalance && dueNow > 0 && towardNow === dueNow;
+    if (noTimeYet || wasHeld) {
+      // Money in locks the price, exactly as paying the whole amount to book does.
+      job.travelLocked = true;
+      if (coveredNow && noTimeYet) job.status = "quoted";
+      if (coveredNow && wasHeld) {
+        job.status = "booked";
+        job.holdUntil = null;
+      }
+    }
+
+    let kind: PaymentRecord["kind"];
+    let note: string;
+    if (atBalance) {
+      kind = "balance";
+      note = `Part payment. ${usd(job.balanceDue)} still due.`;
+    } else if (towardNow > 0 && towardBalance > 0) {
+      kind = "full";
+      note = `Covers the ${usd(towardNow)} that was due now and ${usd(towardBalance)} of the balance.`;
+    } else if (towardNow > 0) {
+      kind = hadBalance ? "deposit" : "full";
+      note = `Part payment. ${usd(job.amountDueNow)} still due${noTimeYet ? " to book" : wasHeld ? " to keep the time" : ""}.`;
+    } else {
+      kind = "balance";
+      note = job.balanceDue > 0 ? `Toward the balance, paid early. ${usd(job.balanceDue)} left.` : "Balance, paid early.";
+    }
+    await repo.savePayment({
+      id: randomUUID(),
+      jobId,
+      kind,
+      amount,
+      method,
+      status: "paid",
+      closed: false,
+      note,
+      paypalCaptureId: null,
+      createdAt: new Date().toISOString(),
+    });
+    const saved = await repo.saveJob(job, { issueInvoice: job.invoiceNumber == null, skipOverlap: true });
+
+    const paidNow = roundCents(paidBefore + amount);
+    const stillNow = amountPayable(saved);
+    const later = saved.status === "balance_due" ? 0 : roundCents(Math.max(0, saved.balanceDue));
+    const why = saved.status === "held" ? " to keep your time" : unscheduledFirm(saved) ? " to book" : saved.status === "booked" ? " before work starts" : "";
+    const standing =
+      stillNow > 0
+        ? `${usd(stillNow)} is still due${why}.${later > 0 ? ` The ${usd(later)} balance is due when the work is finished.` : ""}`
+        : later > 0
+          ? `${usd(later)} is left, due when the work is finished.`
+          : `You're paid in full (${usd(saved.total)}). Thank you.`;
+    // The running total only helps once there has been more than one payment.
+    const soFar = paidBefore > 0 && paidNow < saved.total ? `That makes ${usd(paidNow)} paid of ${usd(saved.total)}. ` : "";
+    const when = saved.scheduledDate
+      ? jobDates(saved).length > 1
+        ? `${formatDateRange(jobDates(saved))}, starting ${formatMinutes(saved.startMin || 0)} each day`
+        : `${formatDate(saved.scheduledDate)} at ${formatMinutes(saved.startMin || 0).replace(/\.$/, "")}`
+      : "";
+    const next = !coveredNow ? "" : wasHeld && when ? ` You're booked for ${when}.` : noTimeYet ? " Your price is locked. Pick a time whenever suits you, or we'll set one together." : "";
+    await mail(
+      repo,
+      saved.customerEmail,
+      `Receipt for invoice #${saved.invoiceNumber}: ${usd(amount)} received`,
+      `Hi ${saved.customerName}, we received ${usd(amount)} by ${paidWith(method)} for ${saved.scope}. ${soFar}${standing}${next}\n\nYour invoice and payments: ${customerLink(saved)}${emailFooter(settings)}`,
+      saved.id,
+    );
+    // Covering what was due now and then some needs no label of its own; the detail line has the numbers.
+    const what = atBalance || (towardNow > 0 && towardBalance === 0) ? " part payment" : towardNow === 0 ? " toward the balance" : "";
+    const ownerStanding =
+      stillNow > 0
+        ? `${usd(stillNow)} still due now.${later > 0 ? ` ${usd(later)} balance due when the work is finished.` : ""}`
+        : later > 0
+          ? `${usd(later)} balance due when the work is finished.`
+          : "Paid in full.";
+    await notify(
+      repo,
+      settings,
+      "pay",
+      `Payment received: ${usd(amount)}${what}${coveredNow && noTimeYet ? ", needs a time" : ""}`,
+      `${saved.scope}; ${method}. ${usd(paidNow)} paid of ${usd(saved.total)}. ${ownerStanding}${coveredNow && noTimeYet ? " No time picked yet: pick one on the job page or let the customer choose." : ""}`,
+      saved.id,
+    );
+    return { ok: true, data: { job: saved, amount, usual: false } };
   });
 }
 
@@ -1415,7 +1643,8 @@ export async function cancelBeforeWork(
     if (actor.role !== "owner" && job.customerId !== actor.id) return fail("That job belongs to another customer.");
     const payments = await repo.listPayments(jobId);
     const paid = amountPaid(payments, jobId);
-    const paidNoTime = prepaid(job, paid);
+    // Paid before a time was picked, in full or in part: it can still be cancelled the usual way.
+    const paidNoTime = paidAhead(job, paid);
     if (job.status !== "booked" && !paidNoTime) return fail("Once work has started, ask us to approve a cancellation.");
     if (paidNoTime && kind === "reschedule") return fail("Nothing is scheduled yet. Pick a time instead.");
     const settings = await repo.getSettings();
