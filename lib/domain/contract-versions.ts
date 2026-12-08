@@ -27,6 +27,14 @@ export const NEW_TERMS_FROM = "2026-11-21T20:57:00.000Z";
  */
 export const NOT_BUILDER_QUIET_FROM = "2026-11-23T16:14:00.000Z";
 
+/**
+ * Third change (Dec 8, 2026): the terms stop naming PayPal as the way to pay online,
+ * because online payments can now go through the owner's pay link (4Front) instead.
+ * Until this moment they said "Pay online from this page (PayPal)". A job accepted
+ * before this keeps those words; nothing else in the terms changed.
+ */
+export const PAY_ONLINE_PLAIN_FROM = "2026-12-08T15:00:00.000Z";
+
 /** When the customer agreed: their signature, or the first payment they made. Null if neither yet. */
 export function acceptedAt(job: Pick<JobRecord, "agreement">, payments: PaymentRecord[]): string | null {
   const times = payments.filter((payment) => payment.kind !== "refund" && payment.status === "paid").map((payment) => payment.createdAt);
@@ -45,7 +53,10 @@ export function documentTerms(job: JobRecord, payments: PaymentRecord[], setting
   const invoice = invoiceOnly(job);
   if (!keepsEarlierTerms(job, payments)) {
     const when = acceptedAt(job, payments);
-    const options = { keepNotBuilderSentence: when !== null && when < NOT_BUILDER_QUIET_FROM };
+    const options = {
+      keepNotBuilderSentence: when !== null && when < NOT_BUILDER_QUIET_FROM,
+      namePayPal: when !== null && when < PAY_ONLINE_PLAIN_FROM,
+    };
     return invoice ? invoiceTerms(job, settings, options) : agreementTerms(job, settings, options);
   }
   const sections = invoice ? invoiceTermsBefore(job, settings) : agreementTermsBefore(job, settings);

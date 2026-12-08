@@ -75,6 +75,16 @@ export function SettingsForm({ settings }: { settings: Settings }) {
           </label>
         </div>
       </div>
+      <div className="space-y-3 rounded-md border border-line bg-paper p-4">
+        <p className="text-sm font-semibold">Taking payments online</p>
+        <label className="grid gap-1 text-sm font-semibold">
+          4Front pay link
+          <Input name="payLink" type="url" inputMode="url" autoComplete="off" defaultValue={settings.payLink} placeholder="https://" />
+        </label>
+        <p className="text-sm text-muted">
+          Paste the payment link from your 4Front business online banking. While a link is here, customers get a Pay button that opens it, and PayPal is hidden. A payment made there doesn&apos;t mark itself: when it shows in 4Front, tap Mark card paid on the job. Clear the box to go back to PayPal.
+        </p>
+      </div>
       <p className="text-sm text-muted">
         Amounts marked “example” are starting public ranges. Replace them with your prices. Helper pay, travel, the cancel fee, and the deposit rule are your rules and can be changed here too. The Michigan builder threshold stays at ${settings.builderThreshold} and is not a price.
       </p>

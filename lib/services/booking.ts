@@ -45,6 +45,7 @@ import {
 import { invoiceOnly } from "@/lib/domain/agreement";
 import { addDays, contractUrl, formatDate, formatDateRange, formatMinutes, jobUrl, nowMinutesDetroit, todayDetroit, usd, weekday } from "@/lib/format";
 import { geocodeAddress, measureLeg, type Point } from "@/lib/mileage";
+import { onlinePay } from "@/lib/online-pay";
 import { paypalConfigured, refundPayPalCapture } from "@/lib/paypal";
 
 const SERVICE_IDS: ServiceId[] = ["paint", "tv", "blinds", "furniture", "yard", "clean", "drain", "machine", "helper", "other"];
@@ -184,7 +185,21 @@ function paidWith(method: string): string {
   if (method === "paypal") return "PayPal";
   if (method === "check") return "check";
   if (method === "cash") return "cash";
+  // Paid through the owner's pay link (4Front), which takes a card or a bank transfer.
+  if (method === "card") return "card or bank transfer";
   return method;
+}
+
+/** A payment the owner records by hand: cash, a check, or a card or bank payment that came in through his pay link. */
+export type OwnerPayMethod = "cash" | "check" | "card";
+
+/**
+ * A refund goes back the way the money came in: the method of the latest payment that
+ * still counts on the job. PayPal when nothing has been paid, as before.
+ */
+function refundRoute(payments: PaymentRecord[]): PaymentRecord["method"] {
+  const paidIn = payments.filter((payment) => payment.kind !== "refund" && payment.status === "paid" && !payment.closed);
+  return paidIn.length > 0 ? paidIn[paidIn.length - 1].method : "paypal";
 }
 
 /**
@@ -941,7 +956,8 @@ export async function holdSlot(
         const when = jobDates(fresh).length > 1 ? `${formatDateRange(jobDates(fresh))}, starting ${formatMinutes(fresh.startMin || 0)} each day,` : `${formatDate(fresh.scheduledDate || "")} at ${formatMinutes(fresh.startMin || 0)}`;
         // After a part payment, what's due is the rest of the amount to book, not the whole of it.
         const share = bookingShare(fresh, paidSoFar);
-        const howToPay = paypalConfigured()
+        const online = onlinePay(settings);
+        const howToPay = online.kind !== "none"
           ? `Pay ${usd(fresh.amountDueNow)} (${share}) within ${holdHours} hours to keep this time.\n\nPay here${fresh.ownerPriced ? " (no sign-in needed; your agreement and invoice are on the same page)" : ""}: ${payLink}`
           : `${usd(fresh.amountDueNow)} (${share}) is due within ${holdHours} hours to keep this time. We'll contact you to take the payment.\n\n${fresh.ownerPriced ? "Your agreement and invoice: " : "Your quote: "}${payLink}`;
         await mail(
@@ -961,7 +977,7 @@ export async function holdSlot(
           settings,
           "pay",
           `Time held, waiting on payment: ${formatDateRange(jobDates(fresh))} at ${formatMinutes(fresh.startMin || 0)}`,
-          `${fresh.customerName} (${fresh.customerPhone}) held ${fresh.scope} at ${fresh.jobSiteAddress}. Invoice #${fresh.invoiceNumber}. ${usd(fresh.amountDueNow)} is due within ${holdHours} hours or the time is released.${paypalConfigured() ? "" : " Online payment isn't set up, so collect it yourself and mark it paid on the job page."}`,
+          `${fresh.customerName} (${fresh.customerPhone}) held ${fresh.scope} at ${fresh.jobSiteAddress}. Invoice #${fresh.invoiceNumber}. ${usd(fresh.amountDueNow)} is due within ${holdHours} hours or the time is released.${online.kind === "paypal" ? "" : online.kind === "link" ? " A payment through your pay link doesn't mark itself: when it shows in 4Front, tap Mark card paid on the job page." : " Online payment isn't set up, so collect it yourself and mark it paid on the job page."}`,
           fresh.id,
         );
       } else {
@@ -1010,7 +1026,7 @@ export async function payJob(
   repo: Repository,
   actor: Actor,
   jobId: string,
-  method: "paypal" | "cash" | "check",
+  method: PaymentRecord["method"],
   paypalCaptureId: string | null = null,
   /** Extra wording for the payment row and the owner notice, such as a PayPal capture that is still pending. */
   opts: { note?: string } = {},
@@ -1020,7 +1036,7 @@ export async function payJob(
     await releaseExpired(repo);
     const job = await repo.getJob(jobId);
     if (!job) return fail("Job not found.");
-    if (method !== "paypal" && actor.role !== "owner") return fail("Only the owner can mark cash or a check as paid.");
+    if (method !== "paypal" && actor.role !== "owner") return fail("Only the owner can mark cash, a check or a card payment as paid.");
     if (actor.role === "customer" && job.customerId !== actor.id) return fail("That job belongs to another customer.");
     if (actor.role === "worker") return fail("Crew members don't record payments.");
     const payments = await repo.listPayments(jobId);
@@ -1197,7 +1213,8 @@ export type RecordedPayment = {
 };
 
 /**
- * Owner only: record cash or a check for the amount the customer actually handed over.
+ * Owner only: record cash, a check, or a card or bank payment that came in through the pay
+ * link, for the amount the customer actually paid.
  *
  * Exactly what is due now is the usual payment and goes through payJob. Any other amount,
  * up to everything still owed on the job, is recorded as it is: it comes off what is due
@@ -1209,11 +1226,11 @@ export async function recordPayment(
   repo: Repository,
   actor: Actor,
   jobId: string,
-  method: "cash" | "check",
+  method: OwnerPayMethod,
   amountRaw: string,
 ): Promise<Ok<RecordedPayment> | Err> {
   return repo.run(async () => {
-    if (actor.role !== "owner") return fail("Only the owner can mark cash or a check as paid.");
+    if (actor.role !== "owner") return fail("Only the owner can mark cash, a check or a card payment as paid.");
     await releaseExpired(repo);
     const job = await repo.getJob(jobId);
     if (!job) return fail("Job not found.");
@@ -1554,6 +1571,8 @@ async function recordKeptRefund(
   const payments = await repo.listPayments(jobId);
   let status: "pending" | "sent" = amount > 0 ? "pending" : "sent";
   let finalNote = note;
+  // Sent by hand unless PayPal can send it below: back the way the money came in.
+  let method = refundRoute(payments);
   if (amount > 0 && paypalConfigured()) {
     const capture = [...payments]
       .reverse()
@@ -1570,9 +1589,11 @@ async function recordKeptRefund(
       try {
         await refundPayPalCapture(capture.paypalCaptureId, amount);
         status = "sent";
+        method = "paypal";
         finalNote = `${note} Sent through PayPal.`;
       } catch {
         status = "pending";
+        method = "paypal";
         finalNote = `${note} PayPal refund did not go through. Send it by hand.`;
       }
     }
@@ -1585,7 +1606,7 @@ async function recordKeptRefund(
     jobId,
     kind: "refund",
     amount,
-    method: "paypal",
+    method,
     status,
     closed: false,
     note: finalNote,
@@ -1648,14 +1669,15 @@ export async function cancelBeforeWork(
     if (job.status !== "booked" && !paidNoTime) return fail("Once work has started, ask us to approve a cancellation.");
     if (paidNoTime && kind === "reschedule") return fail("Nothing is scheduled yet. Pick a time instead.");
     const settings = await repo.getSettings();
-    const refund = refundBeforeWork(paid, settings.cancelFee);
+    const route = refundRoute(payments);
+    const refund = refundBeforeWork(paid, settings.cancelFee, route === "paypal");
     for (const payment of closePayments(payments)) await repo.savePayment(payment);
     await repo.savePayment({
       id: randomUUID(),
       jobId,
       kind: "refund",
       amount: refund.refund,
-      method: "paypal",
+      method: route,
       status: refund.refund > 0 ? "pending" : "sent",
       closed: false,
       note: refund.note,
@@ -1679,7 +1701,7 @@ export async function cancelBeforeWork(
       repo,
       saved.customerEmail,
       kind === "cancel" ? `Invoice #${saved.invoiceNumber}: your booking is cancelled` : `Invoice #${saved.invoiceNumber}: rescheduled, pick a new time`,
-      `Hi ${saved.customerName}, you paid ${usd(paid)} for ${saved.scope}. We keep ${usd(refund.fee)}.${refund.refund > 0 ? ` ${usd(refund.refund)} will go back to your PayPal payment.` : ` You paid ${usd(settings.cancelFee)} or less, so there is no refund.`}${kind === "reschedule" ? ` Pick a new time: ${customerLink(saved)}` : ""}${emailFooter(settings)}`,
+      `Hi ${saved.customerName}, you paid ${usd(paid)} for ${saved.scope}. We keep ${usd(refund.fee)}.${refund.refund > 0 ? (route === "paypal" ? ` ${usd(refund.refund)} will go back to your PayPal payment.` : ` ${usd(refund.refund)} will be refunded to you.`) : ` You paid ${usd(settings.cancelFee)} or less, so there is no refund.`}${kind === "reschedule" ? ` Pick a new time: ${customerLink(saved)}` : ""}${emailFooter(settings)}`,
       saved.id,
     );
     await notify(
@@ -1888,13 +1910,14 @@ export async function resolveCancel(
     const check = validateOwnerRefund(refundRaw, paid);
     if (!check.ok) return fail(check.error);
     const payments = await repo.listPayments(jobId);
+    const route = refundRoute(payments);
     for (const payment of closePayments(payments)) await repo.savePayment(payment);
     await repo.savePayment({
       id: randomUUID(),
       jobId,
       kind: "refund",
       amount: check.refund,
-      method: "paypal",
+      method: route,
       status: check.refund > 0 ? "pending" : "sent",
       closed: false,
       note: "Owner decision after work began",
@@ -1911,7 +1934,7 @@ export async function resolveCancel(
       repo,
       saved.customerEmail,
       `Invoice #${saved.invoiceNumber}: cancellation approved`,
-      `Hi ${saved.customerName}, your cancellation of ${saved.scope} is approved. You paid ${usd(paid)}. ${check.refund > 0 ? `${usd(check.refund)} will be refunded through PayPal, and ` : ""}${usd(check.kept)} stays with us for work already done.${emailFooter(settings)}`,
+      `Hi ${saved.customerName}, your cancellation of ${saved.scope} is approved. You paid ${usd(paid)}. ${check.refund > 0 ? `${usd(check.refund)} will be refunded${route === "paypal" ? " through PayPal" : ""}, and ` : ""}${usd(check.kept)} stays with us for work already done.${emailFooter(settings)}`,
       saved.id,
     );
     return { ok: true, data: (await repo.getJob(saved.id)) ?? saved };
@@ -1934,7 +1957,7 @@ export async function markRefundSent(repo: Repository, actor: Actor, paymentId: 
         repo,
         job.customerEmail,
         `Invoice #${job.invoiceNumber}: refund sent, ${usd(payment.amount)}`,
-        `Hi ${job.customerName}, we sent a ${usd(payment.amount)} refund through PayPal. It can take a few days to show up.${emailFooter(settings)}`,
+        `Hi ${job.customerName}, we sent ${payment.method === "paypal" ? `a ${usd(payment.amount)} refund through PayPal` : `your ${usd(payment.amount)} refund`}. It can take a few days to show up.${emailFooter(settings)}`,
         job.id,
       );
     }

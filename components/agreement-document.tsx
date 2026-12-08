@@ -10,7 +10,7 @@ import type { Settings } from "@/lib/domain/types";
 import { contractUrl, formatMinutes, jobUrl, usd } from "@/lib/format";
 import { daysOf, jobDates } from "@/lib/domain/scheduling";
 import { STATUS_LABEL, statusTone } from "@/lib/labels";
-import { paypalConfigured } from "@/lib/paypal";
+import { onlinePay } from "@/lib/online-pay";
 
 const TZ = "America/Detroit";
 
@@ -29,6 +29,8 @@ function paymentLabel(kind: PaymentRecord["kind"]): string {
 function methodLabel(method: PaymentRecord["method"]): string {
   if (method === "paypal") return "PayPal";
   if (method === "check") return "Check";
+  // A card or bank payment made through the owner's pay link.
+  if (method === "card") return "Card or bank";
   return "Cash";
 }
 
@@ -58,6 +60,8 @@ export function AgreementDocument({
   // Finished work written up after the fact: an invoice to pay, with no schedule and nothing to sign.
   const invoice = invoiceOnly(job);
   const summary = invoiceSummary(job, payments);
+  // How to pay online right now: the owner's pay link, PayPal, or neither.
+  const online = onlinePay(settings);
   // A customer who already accepted keeps the wording they accepted.
   const terms = documentTerms(job, payments, settings);
   const contact = [settings.businessPhone, settings.businessEmail].filter(Boolean);
@@ -252,7 +256,7 @@ export function AgreementDocument({
         {summary.balance > 0 && job.status !== "cancelled" && (
           <p>
             <span className="font-semibold">How to pay:</span>{" "}
-            {paypalConfigured() ? `online with PayPal from ${token ? `this page (${contractUrl(job)})` : `your job page (${jobUrl(job.id)})`}, or ` : ""}
+            {online.kind !== "none" ? `online ${online.kind === "link" ? "by card or bank transfer" : "with PayPal"} from ${token ? `this page (${contractUrl(job)})` : `your job page (${jobUrl(job.id)})`}, or ` : ""}
             by check payable to {settings.businessName}, or cash. We mark checks and cash paid when we receive them.
           </p>
         )}

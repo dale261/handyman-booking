@@ -13,6 +13,7 @@ import type { JobRecord } from "@/lib/db/types";
 import { canSign, invoiceOnly } from "@/lib/domain/agreement";
 import type { Settings } from "@/lib/domain/types";
 import { contractUrl } from "@/lib/format";
+import { onlinePay } from "@/lib/online-pay";
 import { ensureDocToken } from "@/lib/services/agreement";
 import { visibleTo } from "@/lib/services/booking";
 
@@ -58,6 +59,13 @@ function OwnerDocTools({ job, settings }: { job: JobRecord; settings: Settings }
   const sendable = canSign(job.status) && Boolean(job.customerEmail.trim());
   const missing = !settings.businessPhone && !settings.businessEmail;
   const invoice = invoiceOnly(job);
+  const online = onlinePay(settings);
+  // With a pay link the money lands at the bank and the owner records it; PayPal records itself.
+  const paysHow = online.kind === "link" ? "pays by card or bank through your pay link" : online.kind === "paypal" ? "pays with PayPal" : "sees what's due";
+  const markIt =
+    online.kind === "link"
+      ? "When their payment shows in 4Front, or they pay by cash or check, mark it paid on the job page and this invoice updates."
+      : "if they pay by cash or check, mark it paid on the job page and this invoice updates.";
   return (
     <Card className="no-print">
       <CardHeader>
@@ -66,8 +74,8 @@ function OwnerDocTools({ job, settings }: { job: JobRecord; settings: Settings }
       <CardContent className="space-y-3 text-sm">
         <p className="text-muted">
           {invoice
-            ? "The link opens without a sign-in. From it the customer pays with PayPal; if they pay by cash or check, mark it paid on the job page and this invoice updates."
-            : "The link opens without a sign-in. From it the customer picks a time (if none is set), signs, and pays with PayPal; it stays current as the job moves along."}
+            ? `The link opens without a sign-in. From it the customer ${paysHow}${online.kind === "link" ? ". " : "; "}${markIt}`
+            : `The link opens without a sign-in. From it the customer picks a time (if none is set), signs, and ${paysHow}; it stays current as the job moves along.${online.kind === "link" ? " Mark their payment on the job page when it shows in 4Front." : ""}`}
           {job.docSentAt ? ` Last emailed ${new Date(job.docSentAt).toLocaleString("en-US", { timeZone: "America/Detroit", dateStyle: "medium", timeStyle: "short" })}.` : " Not emailed yet."}
         </p>
         <div className="flex flex-wrap items-center gap-2">

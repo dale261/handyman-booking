@@ -42,7 +42,9 @@ import { flushEmails, resendConfigured, sendEmailNow } from "@/lib/email";
 import { hashPassword, verifyPassword } from "@/lib/password";
 import { consumeLocalResetToken, issueLocalResetToken } from "@/lib/password-reset";
 import { resetOrigin, sendResetEmail } from "@/lib/reset-email";
-import { createPayPalOrder, paypalConfigured } from "@/lib/paypal";
+import { parsePayLink } from "@/lib/domain/pay-link";
+import { onlinePay } from "@/lib/online-pay";
+import { createPayPalOrder } from "@/lib/paypal";
 import { appUrl, formatDate, formatDateRange, formatMinutes, todayDetroit, usd } from "@/lib/format";
 import { blocksSchedule, jobDates } from "@/lib/domain/scheduling";
 import { publicEstimate, recentLeadForPhone, recordLead, type PublicEstimate } from "@/lib/services/estimate";
@@ -59,6 +61,7 @@ import {
   holdSlot,
   markRefundSent,
   payJob,
+  type OwnerPayMethod,
   proposePriceChange,
   reassignCrew,
   recordPayment,
@@ -330,7 +333,8 @@ export async function holdSlotAction(form: FormData) {
         ? `${label} is held.`
         : `${label} is requested. It's held once the address is approved.`;
   if (actor.role === "owner" && data.status === "held") {
-    notice += paypalConfigured() ? " The customer was emailed the link to pay." : " The customer was emailed; we'll contact them to take the payment.";
+    const online = onlinePay(await repo.getSettings());
+    notice += online.kind !== "none" ? " The customer was emailed the link to pay." : " The customer was emailed; we'll contact them to take the payment.";
   } else if (actor.role === "owner" && data.status === "booked") {
     notice += " The customer was emailed the confirmation.";
   }
@@ -350,21 +354,32 @@ export async function demoPayAction(form: FormData) {
   await mutate(jobId, "Payment recorded. PayPal isn't connected here yet, so nothing was charged.", (repo, actor) => payJob(repo, actor, jobId, "paypal", `demo-${randomUUID()}`));
 }
 
+/** The words for a payment the owner marked by hand. "Card" covers a card or bank payment through the pay link. */
+const MARKED_PAID: Record<OwnerPayMethod, string> = {
+  cash: "Marked paid by cash.",
+  check: "Marked paid by check.",
+  card: "Marked paid by card.",
+};
+
+function ownerPayMethod(raw: string): OwnerPayMethod | null {
+  return raw === "cash" || raw === "check" || raw === "card" ? raw : null;
+}
+
 export async function manualPayAction(form: FormData) {
   const jobId = field(form, "jobId");
-  const method = field(form, "method") === "check" ? "check" : "cash";
-  await mutate(jobId, method === "check" ? "Marked paid by check." : "Marked paid by cash.", (repo, actor) => payJob(repo, actor, jobId, method, null));
+  const method = ownerPayMethod(field(form, "method")) ?? "cash";
+  await mutate(jobId, MARKED_PAID[method], (repo, actor) => payJob(repo, actor, jobId, method, null));
 }
 
 /**
- * Owner: record cash or a check for the amount actually received, such as a part payment.
+ * Owner: record cash, a check or a card payment for the amount actually received, such as a part payment.
  * The buttons above it on the job page still mark the whole amount due now as paid.
  */
 export async function partPayAction(form: FormData) {
   const jobId = field(form, "jobId");
-  const picked = field(form, "method");
-  if (picked !== "cash" && picked !== "check") jobBack(jobId, "error", "Pick cash or check.");
-  const method = picked === "check" ? "check" : "cash";
+  const picked = ownerPayMethod(field(form, "method"));
+  if (!picked) jobBack(jobId, "error", "Pick cash, check or card.");
+  const method: OwnerPayMethod = picked;
   const actor = await requireActor();
   const repo = getRepository();
   const result = await recordPayment(repo, actor, jobId, method, field(form, "amount"));
@@ -372,12 +387,15 @@ export async function partPayAction(form: FormData) {
   if (!result.ok) jobBack(jobId, "error", result.error);
   const { job, amount, usual } = result.data;
   const receipt = job.customerEmail.trim() ? " The customer was emailed a receipt." : "";
-  if (usual) jobBack(jobId, "notice", `${method === "check" ? "Marked paid by check." : "Marked paid by cash."}${receipt}`);
+  if (usual) jobBack(jobId, "notice", `${MARKED_PAID[method]}${receipt}`);
   const dueNow = amountPayable(job);
   const owed = amountOwed(job);
   const left = dueNow > 0 ? `${usd(dueNow)} is still due now.` : owed > 0 ? `${usd(owed)} is left, due when the work is finished.` : "Nothing more is owed.";
   jobBack(jobId, "notice", `Recorded ${usd(amount)} by ${method}. ${left}${receipt}`);
 }
+
+/** Shown when a PayPal button from an old page is tapped after PayPal was turned off. */
+const PAYPAL_OFF = "We've changed how we take payments, so nothing was charged. Use the Pay button on this page.";
 
 export async function startPayPalAction(form: FormData) {
   const jobId = field(form, "jobId");
@@ -386,6 +404,8 @@ export async function startPayPalAction(form: FormData) {
   const job = await repo.getJob(jobId);
   if (!job) jobBack(jobId, "error", "Job not found.");
   if (actor.role === "customer" && job.customerId !== actor.id) jobBack(jobId, "error", "That job belongs to another customer.");
+  // A page left open from before the pay link was turned on still has a PayPal button. Don't send anyone there.
+  if (onlinePay(await repo.getSettings()).kind !== "paypal") jobBack(jobId, "error", PAYPAL_OFF);
   const amount = amountPayable(job);
   if (amount <= 0) jobBack(jobId, "error", "Nothing is due on this job right now.");
   let approveUrl = "";
@@ -791,6 +811,12 @@ export async function saveSettingsAction(form: FormData) {
   next.licenseNumber = field(form, "licenseNumber");
   next.warrantyText = field(form, "warrantyText").slice(0, 2000);
   next.extraTerms = field(form, "extraTerms").slice(0, 6000);
+  // The pay link is only on the form the owner sees; a form without it leaves the saved link alone.
+  if (form.has("payLink")) {
+    const link = parsePayLink(field(form, "payLink"));
+    if (!link.ok) redirect("/owner/settings?error=" + encodeURIComponent(`${link.error} Nothing was saved.`));
+    next.payLink = link.url;
+  }
   next.premiumCounties = field(form, "premiumCounties")
     .split(",")
     .map((part) => part.trim())
@@ -1314,7 +1340,8 @@ export async function holdSlotLinkAction(form: FormData) {
   const result = await holdSlot(repo, link.actor, jobId, when);
   await settle(repo);
   if (!result.ok) contractBack(jobId, token, "error", result.error);
-  contractBack(jobId, token, "notice", paypalConfigured() ? "That time is held. Pay below to keep it." : "That time is held. We'll contact you to take the payment.");
+  const online = onlinePay(await repo.getSettings());
+  contractBack(jobId, token, "notice", online.kind !== "none" ? "That time is held. Pay below to keep it." : "That time is held. We'll contact you to take the payment.");
 }
 
 /** Start PayPal from the emailed link. PayPal brings the customer back to this same link. */
@@ -1326,6 +1353,7 @@ export async function startPayPalLinkAction(form: FormData) {
   const repo = getRepository();
   const link = await jobForLink(repo, jobId, token);
   if (!link) redirect("/");
+  if (onlinePay(await repo.getSettings()).kind !== "paypal") contractBack(jobId, token, "error", PAYPAL_OFF);
   const amount = amountPayable(link.job);
   if (amount <= 0) contractBack(jobId, token, "error", "Nothing is due on this job right now.");
   const linkQuery = `k=${encodeURIComponent(token)}`;

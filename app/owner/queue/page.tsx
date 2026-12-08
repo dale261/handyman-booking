@@ -64,7 +64,7 @@ export default async function QueuePage({ searchParams }: { searchParams: Promis
         </CardHeader>
         <CardContent className="space-y-2 text-sm">
           {refunds.length === 0 ? (
-            <p className="text-muted">No refund is waiting. PayPal refunds are sent by you, then marked sent on the job.</p>
+            <p className="text-muted">No refund is waiting. A refund you send yourself is marked sent on the job.</p>
           ) : (
             refunds.map((payment) => (
               <p key={payment.id}>

@@ -125,6 +125,8 @@ export function builderRuleApplies(job: Pick<JobRecord, "service" | "quoteMeta" 
 export type TermOptions = {
   /** The customer accepted while a "not builder work" job still printed the sentence saying the rule doesn't apply. */
   keepNotBuilderSentence?: boolean;
+  /** The customer accepted while the terms still named PayPal as the way to pay online. */
+  namePayPal?: boolean;
 };
 
 /** True when the licensing statement should leave the builder rule out: the owner marked the job as not builder work. */
@@ -208,7 +210,7 @@ export function invoiceTerms(job: JobRecord, settings: Settings, options: TermOp
       title: "Payment",
       body: [
         "The full amount is due now.",
-        `Pay online from this page (PayPal), or by check payable to ${settings.businessName}, or cash. Checks and cash count once we receive them, and this page then shows the payment.`,
+        `Pay online from this page${options.namePayPal ? " (PayPal)" : ""}, or by check payable to ${settings.businessName}, or cash. Checks and cash count once we receive them, and this page then shows the payment.`,
       ],
     },
     {
@@ -266,7 +268,7 @@ export function agreementTerms(job: JobRecord, settings: Settings, options: Term
       body: [
         ...payLines,
         `We hold your time for ${settings.holdHours} hours. Your payment confirms the booking. If it doesn't arrive in that time, we release the time.`,
-        "Pay online from your job page (PayPal), or by cash or check. Cash and checks count once we receive them.",
+        `Pay online from your job page${options.namePayPal ? " (PayPal)" : ""}, or by cash or check. Cash and checks count once we receive them.`,
       ],
     },
     {

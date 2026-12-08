@@ -1,4 +1,5 @@
 import { num } from "./money";
+import { cleanPayLink } from "./pay-link";
 import type { Settings } from "./types";
 
 /**
@@ -18,6 +19,7 @@ export const DEFAULT_SETTINGS: Settings = {
   licenseNumber: "",
   warrantyText: "",
   extraTerms: "",
+  payLink: "",
   rrpCertified: false,
   premiumEnabled: true,
   premiumMultiplier: 1.2,
@@ -173,6 +175,8 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
     licenseNumber: String(src.licenseNumber ?? "").trim(),
     warrantyText: String(src.warrantyText ?? "").trim(),
     extraTerms: String(src.extraTerms ?? "").trim(),
+    // Settings saved before the pay link existed have none. A link that isn't a plain https address is dropped.
+    payLink: cleanPayLink(src.payLink),
     rrpCertified: Boolean(src.rrpCertified),
     premiumEnabled: src.premiumEnabled !== false,
     premiumMultiplier: num(src.premiumMultiplier, d.premiumMultiplier),

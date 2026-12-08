@@ -8,6 +8,7 @@ import { WhiteLabelCard } from "@/components/white-label-card";
 import { currentActor } from "@/lib/auth";
 import { getRepository } from "@/lib/db/index";
 import { invoiceOnly } from "@/lib/domain/agreement";
+import { onlinePay } from "@/lib/online-pay";
 import { linkActor, tokenMatches } from "@/lib/services/agreement";
 import { amountPaid, amountPayable, listOpenSlots, prepaid, type SlotOption } from "@/lib/services/booking";
 
@@ -72,7 +73,7 @@ export default async function PublicContractPage({
       <div className="no-print">
         <Flash notice={query.notice} error={query.error} />
       </div>
-      {due > 0 && <LinkPayCard job={job} token={token} due={due} paid={paidSoFar} />}
+      {due > 0 && <LinkPayCard job={job} token={token} due={due} paid={paidSoFar} pay={onlinePay(settings)} />}
       {canSchedule && <LinkTimePicker job={job} token={token} slots={slots} slotError={slotError} selectedDate={selectedDate} paidUpFront={paidUpFront} />}
       <WhiteLabelCard job={job} viewer={viewer === "owner" ? "owner" : "customer"} token={token} />
       <AgreementDocument job={job} payments={payments} settings={settings} viewer={viewer} token={token} />

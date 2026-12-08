@@ -1,11 +1,12 @@
 import { holdSlotLinkAction, startPayPalLinkAction } from "@/lib/actions";
+import { PayLinkButton } from "@/components/pay-link-button";
 import { SubmitButton } from "@/components/submit-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { JobRecord } from "@/lib/db/types";
 import { invoiceOnly } from "@/lib/domain/agreement";
 import { daysOf } from "@/lib/domain/scheduling";
 import { formatDate, formatDateRange, formatMinutes, usd } from "@/lib/format";
-import { paypalConfigured } from "@/lib/paypal";
+import type { OnlinePay } from "@/lib/online-pay";
 import type { SlotOption } from "@/lib/services/booking";
 
 const TZ = "America/Detroit";
@@ -97,13 +98,17 @@ export function LinkPayCard({
   token,
   due,
   paid = 0,
+  pay,
 }: {
   job: JobRecord;
   token: string;
   due: number;
   /** What they've already paid. After a part payment, what's due is the rest of the amount to book. */
   paid?: number;
+  /** How online payment works right now: the owner's pay link, PayPal, or neither. */
+  pay: OnlinePay;
 }) {
+  const accepts = job.agreement ? "" : invoiceOnly(job) ? "Paying accepts the invoice below." : "Paying accepts the agreement below.";
   const heldUntil = job.status === "held" && job.holdUntil ? new Date(job.holdUntil).toLocaleString("en-US", { timeZone: TZ, dateStyle: "medium", timeStyle: "short" }) : "";
   const why =
     job.status === "held"
@@ -131,12 +136,16 @@ export function LinkPayCard({
             {usd(due)} is due {why}.
           </p>
         )}
-        {paypalConfigured() ? (
+        {pay.kind === "link" ? (
+          <PayLinkButton url={pay.url} due={due} invoiceNumber={job.invoiceNumber} customerName={job.customerName}>
+            {accepts}
+          </PayLinkButton>
+        ) : pay.kind === "paypal" ? (
           <form action={startPayPalLinkAction}>
             <input type="hidden" name="jobId" value={job.id} />
             <input type="hidden" name="token" value={token} />
             <SubmitButton pendingLabel="Opening PayPal…">Pay {usd(due)} with PayPal</SubmitButton>
-            <p className="mt-1 text-xs text-muted">Card or PayPal balance, no PayPal account needed. {job.agreement ? "" : invoiceOnly(job) ? "Paying accepts the invoice below." : "Paying accepts the agreement below."}</p>
+            <p className="mt-1 text-xs text-muted">Card or PayPal balance, no PayPal account needed. {accepts}</p>
           </form>
         ) : (
           <p>We&apos;ll contact you to take the payment.</p>

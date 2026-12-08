@@ -4,6 +4,7 @@ import { getRepository } from "@/lib/db/index";
 import type { Actor } from "@/lib/db/types";
 import { flushEmails } from "@/lib/email";
 import { appUrl, usd } from "@/lib/format";
+import { onlinePay } from "@/lib/online-pay";
 import { capturePayPalOrder, getPayPalOrder } from "@/lib/paypal";
 import { allowRequest, ANON_LIMIT } from "@/lib/rate-limit";
 import { linkActor, tokenMatches } from "@/lib/services/agreement";
@@ -67,6 +68,10 @@ export async function GET(request: Request) {
       return back("notice", "Payment received.");
     }
 
+    // The owner turned PayPal off (a pay link is saved) while this checkout was open. Take nothing.
+    if (onlinePay(await repo.getSettings()).kind !== "paypal") {
+      return back("error", "We've changed how we take payments, so nothing was charged. Use the Pay button on this page.");
+    }
     const expected = amountPayable(job);
     if (expected <= 0) return back("error", "Nothing is due on this job right now, so we didn't take the PayPal payment.");
     if (job.status === "held" && job.holdUntil && new Date(job.holdUntil).getTime() <= Date.now()) {

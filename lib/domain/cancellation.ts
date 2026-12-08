@@ -12,8 +12,9 @@ export type RefundQuote = {
 /**
  * Before work starts the customer (or the owner) can cancel or reschedule.
  * Keep the processing fee, refund the rest. If the fee or less was paid, the refund is $0.
+ * The note names PayPal only when that is how the customer paid.
  */
-export function refundBeforeWork(paid: number, cancelFee: number): RefundQuote {
+export function refundBeforeWork(paid: number, cancelFee: number, byPayPal = true): RefundQuote {
   const p = roundCents(Math.max(0, num(paid, 0)));
   const feeCap = roundCents(Math.max(0, num(cancelFee, 0)));
   const fee = roundCents(Math.min(feeCap, p));
@@ -21,7 +22,7 @@ export function refundBeforeWork(paid: number, cancelFee: number): RefundQuote {
   const note =
     p <= feeCap
       ? `You paid $${feeCap} or less, so we keep it and the refund is $0`
-      : `We keep $${feeCap}. The rest will be refunded through PayPal`;
+      : `We keep $${feeCap}. The rest will be refunded${byPayPal ? " through PayPal" : ""}`;
   return { paid: p, fee, refund, note };
 }
 

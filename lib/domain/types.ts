@@ -153,6 +153,11 @@ export type Settings = {
   warrantyText: string;
   /** Any extra terms the owner wants in every agreement. */
   extraTerms: string;
+  /**
+   * The owner's pay link: the https address of the payment page his bank gives him (4Front).
+   * Blank means none. While one is saved, customers get a Pay button that opens it and PayPal is hidden.
+   */
+  payLink: string;
   rrpCertified: boolean;
   premiumEnabled: boolean;
   premiumMultiplier: number;

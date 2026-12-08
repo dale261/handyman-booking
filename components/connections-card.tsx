@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { getRepository } from "@/lib/db/index";
+import { payLinkHost } from "@/lib/domain/pay-link";
 import { resendConfigured } from "@/lib/email";
 import { pasteModelConfigured } from "@/lib/paste-ai";
 import { checkPayPalKeys } from "@/lib/paypal";
@@ -21,11 +23,14 @@ function variableReport() {
 }
 
 export async function ConnectionsCard() {
-  const paypal = await checkPayPalKeys();
+  const [paypal, settings] = await Promise.all([checkPayPalKeys(), getRepository().getSettings()]);
+  // The owner's pay link (4Front). While one is saved it is how customers pay, and PayPal is hidden.
+  const payLink = settings.payLink;
   const email = resendConfigured();
   // Optional, so it never turns the card red: which AI service (if any) this build has a key for.
   const ai = pasteModelConfigured();
-  const allGood = paypal.ok && paypal.mode === "live" && email;
+  const paypalLive = paypal.ok && paypal.mode === "live";
+  const allGood = (Boolean(payLink) || paypalLive) && email;
   const report = variableReport();
   const build = `${process.env.VERCEL_ENV || "local"} build ${(process.env.VERCEL_GIT_COMMIT_SHA || "").slice(0, 7) || "(no commit)"}`;
 
@@ -36,11 +41,25 @@ export async function ConnectionsCard() {
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
         <Row
-          label="PayPal"
-          tone={paypal.ok ? (paypal.mode === "live" ? "ok" : "wait") : "stop"}
-          status={paypal.ok ? (paypal.mode === "live" ? "Live" : "Test mode") : "Not working"}
-          detail={paypal.detail}
+          label="4Front"
+          tone={payLink ? "ok" : "wait"}
+          status={payLink ? "On" : "Off"}
+          detail={
+            payLink
+              ? `Customers get a Pay button that opens your pay link (${payLinkHost(payLink)}). A payment there doesn't mark itself: when it shows in 4Front, tap Mark card paid on the job.`
+              : "No pay link saved. When 4Front gives you one, paste it under Rates, in Taking payments online."
+          }
         />
+        {payLink ? (
+          <Row label="PayPal" tone="wait" status="Hidden" detail="Customers don't see PayPal while the 4Front pay link is on. Clear the link under Rates to bring it back." />
+        ) : (
+          <Row
+            label="PayPal"
+            tone={paypal.ok ? (paypal.mode === "live" ? "ok" : "wait") : "stop"}
+            status={paypal.ok ? (paypal.mode === "live" ? "Live" : "Test mode") : "Not working"}
+            detail={paypal.detail}
+          />
+        )}
         <Row
           label="Email"
           tone={email ? "ok" : "stop"}
@@ -66,7 +85,15 @@ export async function ConnectionsCard() {
             <p className="mt-1 text-muted">A variable saved in Vercel only reaches the site after the next deploy, and only if it&apos;s on the Production environment of this project with the name spelled exactly like this.</p>
           </div>
         )}
-        {allGood ? (
+        {allGood && payLink ? (
+          <p className="text-muted">
+            Everything a customer needs is on. To see what a customer sees:{" "}
+            <Link className="font-semibold text-pine underline" href="/owner/jobs/new">
+              Add a job
+            </Link>{" "}
+            with your own name and phone and an email other than your sign-in, then open the link in the email that arrives. The Pay button opens your 4Front pay page.
+          </p>
+        ) : allGood ? (
           <p className="text-muted">
             Everything a customer needs is on. To watch a payment go through once, the way a customer would:{" "}
             <Link className="font-semibold text-pine underline" href="/owner/jobs/new">

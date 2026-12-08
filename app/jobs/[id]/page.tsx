@@ -35,6 +35,7 @@ import {
   voidInvoiceAction,
 } from "@/lib/actions";
 import { Flash } from "@/components/flash";
+import { PayLinkButton } from "@/components/pay-link-button";
 import { SubmitButton } from "@/components/submit-button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -54,7 +55,7 @@ import { LOCKED_PRICE, REVIEW_WAIT } from "@/lib/domain/copy";
 import { formatDate, formatDateRange, formatMinutes, todayDetroit, usd } from "@/lib/format";
 import { daysOf, jobDates } from "@/lib/domain/scheduling";
 import { STATUS_LABEL, statusTone } from "@/lib/labels";
-import { paypalConfigured } from "@/lib/paypal";
+import { onlinePay } from "@/lib/online-pay";
 import { amountPaid, amountPayable, listOpenSlots, prepaid, visibleTo, type SlotOption, SIGN_OFF_STATUSES } from "@/lib/services/booking";
 
 export default async function JobPage({
@@ -106,6 +107,8 @@ export default async function JobPage({
     return `/jobs/${job.id}${query ? `?${query}` : ""}`;
   };
   const crewName = crews.find((crew) => crew.id === job.crewId)?.name;
+  // The owner's pay link (4Front) when one is saved, otherwise PayPal, otherwise neither.
+  const pay = onlinePay(settings);
   const due = amountPayable(job);
   const canPay = due > 0;
   // Paid before picking a time: the next pick books it outright, with no hold.
@@ -168,7 +171,7 @@ export default async function JobPage({
       {job.status === "held" && job.holdUntil && (
         <Callout>
           This time is held until {new Date(job.holdUntil).toLocaleString("en-US", { timeZone: "America/Detroit", dateStyle: "medium", timeStyle: "short" })}.{" "}
-          {paypalConfigured() || demoSignInAllowed()
+          {pay.kind !== "none" || demoSignInAllowed()
             ? `Pay ${usd(job.amountDueNow)} to keep it.`
             : actor.role === "customer"
               ? `${usd(job.amountDueNow)} is due to keep it. We'll contact you to take the payment.`
@@ -436,7 +439,9 @@ export default async function JobPage({
                       .
                     </p>
                   )}
-                  {paypalConfigured() ? (
+                  {pay.kind === "link" ? (
+                    actor.role !== "worker" && <PayLinkButton url={pay.url} due={due} invoiceNumber={job.invoiceNumber} customerName={job.customerName} owner={actor.role === "owner"} />
+                  ) : pay.kind === "paypal" ? (
                     <form action={startPayPalAction}>
                       <input type="hidden" name="jobId" value={job.id} />
                       <SubmitButton>Pay with PayPal</SubmitButton>
@@ -462,7 +467,15 @@ export default async function JobPage({
                         <input type="hidden" name="method" value="check" />
                         <SubmitButton variant="outline" size="sm">Mark check paid</SubmitButton>
                       </form>
+                      <form action={manualPayAction}>
+                        <input type="hidden" name="jobId" value={job.id} />
+                        <input type="hidden" name="method" value="card" />
+                        <SubmitButton variant="outline" size="sm">Mark card paid</SubmitButton>
+                      </form>
                     </div>
+                  )}
+                  {actor.role === "owner" && pay.kind === "link" && (
+                    <p className="text-muted">A payment through your pay link doesn&apos;t mark itself. When it shows in 4Front, tap Mark card paid.</p>
                   )}
                 </div>
               )}
@@ -479,10 +492,10 @@ export default async function JobPage({
                     <Input name="amount" inputMode="decimal" required maxLength={12} placeholder="Amount in dollars" className="font-normal" />
                   </label>
                   <div className="flex flex-wrap gap-2">
-                    {(["cash", "check"] as const).map((method) => (
+                    {(["cash", "check", "card"] as const).map((method) => (
                       <label key={method} className="flex h-10 cursor-pointer items-center gap-2 rounded-md border border-line bg-card px-3 has-[:checked]:border-pine has-[:checked]:bg-pine/10">
                         <input type="radio" name="method" value={method} required className="accent-pine" />
-                        {method === "cash" ? "Cash" : "Check"}
+                        {method === "cash" ? "Cash" : method === "check" ? "Check" : "Card"}
                       </label>
                     ))}
                   </div>
@@ -749,6 +762,8 @@ function paymentLabel(kind: PaymentRecord["kind"]): string {
 function methodLabel(method: PaymentRecord["method"]): string {
   if (method === "paypal") return "PayPal";
   if (method === "check") return "Check";
+  // A card or bank payment made through the owner's pay link.
+  if (method === "card") return "Card or bank";
   return "Cash";
 }
 

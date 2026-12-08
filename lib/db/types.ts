@@ -354,7 +354,11 @@ export type PaymentRecord = {
    */
   kind: "deposit" | "full" | "balance" | "refund";
   amount: number;
-  method: "paypal" | "cash" | "check";
+  /**
+   * How the money moved. "card" is a card or bank payment made through the owner's pay
+   * link (4Front); the owner records it by hand, because nothing comes back from that page.
+   */
+  method: "paypal" | "cash" | "check" | "card";
   status: "pending" | "paid" | "sent";
   closed: boolean;
   note: string;
