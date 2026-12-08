@@ -7,6 +7,11 @@ import { usd } from "@/lib/format";
  * That page doesn't know the job, so the amount and what the payment is for are spelled
  * out here for the customer to type in. Nothing comes back from it either: the payment
  * shows on our pages once the owner records it.
+ *
+ * The four lines in the box use the payment page's own words, in the order they appear on
+ * it (4Front's form, as the owner saw it on Dec 8, 2026): the amount at the top, "Payment
+ * schedule" (One-time payment, Recur weekly, Recur monthly), "Email for receipt" and
+ * "What is this payment for?". If that page changes, change these to match.
  */
 export function PayLinkButton({
   url,
@@ -33,12 +38,18 @@ export function PayLinkButton({
         Pay {usd(due)} by card or bank
       </a>
       <div className="rounded-md border border-line bg-paper px-3 py-2">
-        <p className="text-muted">On the payment page, enter:</p>
+        <p className="text-muted">On the payment page:</p>
         <p>
           Amount: <span className="font-semibold">{usd(due)}</span>
         </p>
         <p>
-          What it&apos;s for: <span className="font-semibold">{reference}</span>
+          Payment schedule: leave on <span className="font-semibold">One-time payment</span>
+        </p>
+        <p>
+          Email for receipt: <span className="font-semibold">your email</span>
+        </p>
+        <p>
+          What is this payment for? <span className="font-semibold">{reference}</span>
         </p>
       </div>
       {owner ? (
