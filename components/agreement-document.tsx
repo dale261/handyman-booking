@@ -254,7 +254,8 @@ export function AgreementDocument({
         </div>
         <p className="font-semibold">{summary.dueLabel}</p>
         {summary.balance > 0 && job.status !== "cancelled" && (
-          <p>
+          // The link in this line is one long unbroken word; let it wrap so it can't push a phone screen sideways.
+          <p className="break-words">
             <span className="font-semibold">How to pay:</span>{" "}
             {online.kind !== "none" ? `online ${online.kind === "link" ? "by card or bank transfer" : "with PayPal"} from ${token ? `this page (${contractUrl(job)})` : `your job page (${jobUrl(job.id)})`}, or ` : ""}
             by check payable to {settings.businessName}, or cash. We mark checks and cash paid when we receive them.
