@@ -101,6 +101,26 @@ describe("readPasteWithModel", () => {
     expect(calls.length).toBe(2);
   });
 
+  it("adds the returning-customer rules only when a customer is already picked", async () => {
+    setKey("ANTHROPIC_API_KEY", "sk-ant-test");
+    setKey("OPENAI_API_KEY", "sk-test");
+    const openai = { status: 200, json: { choices: [{ message: { content: '{"title":"Hang a TV"}' } }] } };
+    let calls = fakeFetch([claude('{"title":"Hang a TV"}')]);
+    await readPasteWithModel("hang a tv", "2026-11-23", { allowModel: true, returning: true });
+    expect(String(calls[0].body.system)).toContain("already picked the customer");
+    calls = fakeFetch([claude('{"title":"Hang a TV"}')]);
+    await readPasteWithModel("hang a tv", "2026-11-23", { allowModel: true });
+    expect(String(calls[0].body.system)).not.toContain("already picked the customer");
+    // The plain-words retry and OpenAI get the same rules.
+    calls = fakeFetch([{ status: 400, json: {} }, claude('{"title":"Hang a TV"}')]);
+    await readPasteWithModel("hang a tv", "2026-11-23", { allowModel: true, returning: true });
+    expect(String(calls[1].body.system)).toContain("already picked the customer");
+    expect(String(calls[1].body.system)).toContain("Return one JSON object only");
+    calls = fakeFetch([{ status: 529, json: {} }, openai]);
+    await readPasteWithModel("hang a tv", "2026-11-23", { allowModel: true, returning: true });
+    expect(JSON.stringify(calls[1].body.messages)).toContain("already picked the customer");
+  });
+
   it("returns null when no service answers", async () => {
     setKey("ANTHROPIC_API_KEY", "sk-ant-test");
     setKey("OPENAI_API_KEY", undefined);

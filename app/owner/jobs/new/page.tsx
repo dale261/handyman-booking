@@ -68,7 +68,8 @@ export default async function NewOwnerJobPage({ searchParams }: { searchParams: 
             </p>
           </>
         ) : (
-          !picked && <PasteFill />
+          // Stays in place when a returning customer is picked: the note then fills in the work and leaves their details alone.
+          <PasteFill customer={picked ? { id: picked.id, fullName: picked.fullName, phone: picked.phone, email: realEmail(picked.email) } : undefined} />
         )}
         <Card key={picked?.id ?? lead?.id ?? "new"}>
           <CardHeader>

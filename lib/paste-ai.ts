@@ -1,4 +1,4 @@
-import { PASTE_SCHEMA, PASTE_SYSTEM, pasteUserContent } from "@/lib/domain/paste-fill";
+import { PASTE_SCHEMA, pasteSystem, pasteUserContent } from "@/lib/domain/paste-fill";
 
 /**
  * The AI reader behind the paste box on Add a job. It only reads the owner's note into
@@ -26,9 +26,9 @@ export function jsonFromReply(raw: string): unknown | null {
   }
 }
 
-async function askClaude(user: string, withSchema: boolean): Promise<{ status: number; value: unknown | null }> {
+async function askClaude(user: string, rules: string, withSchema: boolean): Promise<{ status: number; value: unknown | null }> {
   const key = (process.env.ANTHROPIC_API_KEY || "").trim();
-  const system = withSchema ? PASTE_SYSTEM : `${PASTE_SYSTEM}\n\nReturn one JSON object only, matching this schema:\n${JSON.stringify(PASTE_SCHEMA)}`;
+  const system = withSchema ? rules : `${rules}\n\nReturn one JSON object only, matching this schema:\n${JSON.stringify(PASTE_SCHEMA)}`;
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
@@ -52,21 +52,21 @@ async function askClaude(user: string, withSchema: boolean): Promise<{ status: n
   return { status: 200, value: jsonFromReply(raw) };
 }
 
-async function readWithClaude(user: string): Promise<unknown | null> {
+async function readWithClaude(user: string, rules: string): Promise<unknown | null> {
   if (!(process.env.ANTHROPIC_API_KEY || "").trim()) return null;
   try {
-    const first = await askClaude(user, true);
+    const first = await askClaude(user, rules, true);
     if (first.value) return first.value;
     // A 400 means the request itself was turned down (for example a model that doesn't take the schema): ask once more in plain words.
     if (first.status !== 400) return null;
-    return (await askClaude(user, false)).value;
+    return (await askClaude(user, rules, false)).value;
   } catch (error) {
     console.error("[paste] Claude request failed", error instanceof Error ? error.message : "request failed");
     return null;
   }
 }
 
-async function readWithOpenAI(user: string): Promise<unknown | null> {
+async function readWithOpenAI(user: string, rules: string): Promise<unknown | null> {
   const key = (process.env.OPENAI_API_KEY || "").trim();
   if (!key) return null;
   try {
@@ -78,7 +78,7 @@ async function readWithOpenAI(user: string): Promise<unknown | null> {
         temperature: 0,
         response_format: { type: "json_schema", json_schema: { name: "job_note", strict: true, schema: PASTE_SCHEMA } },
         messages: [
-          { role: "system", content: PASTE_SYSTEM },
+          { role: "system", content: rules },
           { role: "user", content: user },
         ],
       }),
@@ -98,10 +98,12 @@ async function readWithOpenAI(user: string): Promise<unknown | null> {
 
 /**
  * Ask the model to read the note. The answer is unchecked JSON: pass it to fillFromModel().
- * Tests never call the model unless they ask to.
+ * `returning` is set when the owner has already picked a returning customer: the model is then
+ * told to read the note for the job only. Tests never call the model unless they ask to.
  */
-export async function readPasteWithModel(text: string, today: string, options?: { allowModel?: boolean }): Promise<unknown | null> {
+export async function readPasteWithModel(text: string, today: string, options?: { allowModel?: boolean; returning?: boolean }): Promise<unknown | null> {
   if (process.env.VITEST && options?.allowModel !== true) return null;
   const user = pasteUserContent(text, today);
-  return (await readWithClaude(user)) ?? (await readWithOpenAI(user));
+  const rules = pasteSystem(options?.returning === true);
+  return (await readWithClaude(user, rules)) ?? (await readWithOpenAI(user, rules));
 }

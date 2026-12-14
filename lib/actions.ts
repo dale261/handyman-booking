@@ -25,7 +25,7 @@ import { phoneDigits, realEmail } from "@/lib/domain/contact";
 import { DEMO_PAY_UNAVAILABLE, demoSignInAllowed } from "@/lib/demo";
 import { getRepository, supabaseConfigured } from "@/lib/db/index";
 import { allowRequest, ANON_LIMIT, LEAD_LIMIT, PASTE_LIMIT, QUOTE_LIMIT } from "@/lib/rate-limit";
-import { fillFromModel, fillFromRules, PASTE_MAX_CHARS, type PasteRead } from "@/lib/domain/paste-fill";
+import { fillFromModel, fillFromRules, PASTE_MAX_CHARS, type PasteRead, type SavedCustomer } from "@/lib/domain/paste-fill";
 import { pasteModelConfigured, readPasteWithModel } from "@/lib/paste-ai";
 import { DEMO_USERS } from "@/lib/db/local";
 import type { Repository } from "@/lib/db/repository";
@@ -1121,17 +1121,35 @@ export async function removeTimeOffAction(form: FormData) {
  * words) into form values. Saves nothing and never sets a price the note doesn't state.
  * With an AI key the model reads it and every value is checked against the note; with no
  * key, a failed call, or too many reads in an hour, the built-in reader answers instead.
+ *
+ * `customerId` is the returning customer picked on the form, if one is. The note is then
+ * read for the job only: nothing in it fills in or changes that customer's details.
  */
-export async function readPasteAction(text: string): Promise<PasteRead> {
+export async function readPasteAction(text: string, customerId?: string): Promise<PasteRead> {
   await requireRole("owner");
   const note = String(text ?? "").slice(0, PASTE_MAX_CHARS).trim();
-  const rules = fillFromRules(note);
+  const returning = await pickedCustomer(customerId);
+  const rules = fillFromRules(note, returning);
   if (!note || !pasteModelConfigured()) return { source: "rules", fill: rules, why: "no-key" };
   if (!(await allowRequest(PASTE_LIMIT))) return { source: "rules", fill: rules, why: "busy" };
   const today = todayDetroit();
-  const answer = await readPasteWithModel(note, today);
-  const fill = answer ? fillFromModel(answer, note, { today, limits: OWNER_JOB_LIMITS }) : null;
+  const answer = await readPasteWithModel(note, today, { returning: Boolean(returning) });
+  const fill = answer ? fillFromModel(answer, note, { today, limits: OWNER_JOB_LIMITS, returning }) : null;
   return fill ? { source: "ai", fill } : { source: "rules", fill: rules, why: "failed" };
+}
+
+/** The saved details of the returning customer picked on Add a job. Undefined for a new customer or an id that isn't a customer's. */
+async function pickedCustomer(customerId: string | undefined): Promise<SavedCustomer | undefined> {
+  const id = String(customerId ?? "").trim();
+  if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) return undefined;
+  try {
+    const user = await getRepository().getUser(id);
+    if (!user || user.role !== "customer") return undefined;
+    return { fullName: user.fullName, phone: user.phone, email: realEmail(user.email) };
+  } catch {
+    // The form never fills in a picked customer's details, so a lookup that fails only costs the "someone else?" check.
+    return undefined;
+  }
 }
 
 /** The owner types a phone or in-person job once: customer, work, firm price, and (optionally) the time. */
