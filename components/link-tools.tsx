@@ -144,7 +144,7 @@ export function LinkPayCard({
           <form action={startPayPalLinkAction}>
             <input type="hidden" name="jobId" value={job.id} />
             <input type="hidden" name="token" value={token} />
-            <SubmitButton pendingLabel="Opening PayPal…">Pay {usd(due)} with PayPal</SubmitButton>
+            <SubmitButton pendingLabel="Opening PayPal…">Pay {usd(due)}</SubmitButton>
             <p className="mt-1 text-xs text-muted">Card or PayPal balance, no PayPal account needed. {accepts}</p>
           </form>
         ) : (

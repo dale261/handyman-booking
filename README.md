@@ -185,7 +185,7 @@ PAYPAL_CLIENT_SECRET=
 PAYPAL_ENV=sandbox
 ```
 
-4. Restart the app. The job page shows **Pay with PayPal** instead of the demo button.
+4. Restart the app. The job page shows **Pay** instead of the demo button, and the customer's link shows **Pay** with the amount.
 5. Pay with a sandbox personal account. You should come back to the job, see a receipt, and the time should be booked.
 6. When you are ready for real customers, create **Live** credentials, set `PAYPAL_ENV=live`, and set `NEXT_PUBLIC_APP_URL` to the public site address, including `https://`. PayPal sends the customer back to that address.
 

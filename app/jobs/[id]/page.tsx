@@ -444,7 +444,7 @@ export default async function JobPage({
                   ) : pay.kind === "paypal" ? (
                     <form action={startPayPalAction}>
                       <input type="hidden" name="jobId" value={job.id} />
-                      <SubmitButton>Pay with PayPal</SubmitButton>
+                      <SubmitButton>Pay</SubmitButton>
                     </form>
                   ) : actor.role !== "worker" && demoSignInAllowed() ? (
                     <form action={demoPayAction}>
